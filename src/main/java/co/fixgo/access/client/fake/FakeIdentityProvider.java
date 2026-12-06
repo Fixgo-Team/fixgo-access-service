@@ -25,7 +25,9 @@ public class FakeIdentityProvider implements IdentityProvider {
             if (emailByUid.containsValue(normalized)) {
                 throw new ConflictException("Email already registered");
             }
-            String uid = "fake-uid-" + sequence.incrementAndGet();
+            // Random, not a counter: the fake lives in memory, and a restarted instance must not reuse the UIDs
+            // already stored in the accounts table (UNIQUE firebase_uid), as real Firebase never does.
+            String uid = "fake-uid-" + java.util.UUID.randomUUID();
             emailByUid.put(uid, normalized);
             return uid;
         }
