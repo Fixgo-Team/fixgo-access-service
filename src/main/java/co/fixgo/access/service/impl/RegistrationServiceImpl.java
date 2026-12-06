@@ -1,9 +1,11 @@
 package co.fixgo.access.service.impl;
 
+import co.fixgo.access.client.ClientProfileGateway;
 import co.fixgo.access.client.IdentityProvider;
 import co.fixgo.access.dto.RegisterRequest;
 import co.fixgo.access.dto.RegisterResponse;
 import co.fixgo.access.exception.ConflictException;
+import co.fixgo.access.exception.ExternalServiceException;
 import co.fixgo.access.exception.FieldValidationException;
 import co.fixgo.access.model.Account;
 import co.fixgo.access.model.AuditLog;
@@ -25,10 +27,10 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Steps 1-4 of the registration: rules, uniqueness, user in the identity provider, then the account and its
- * audit record in one short local transaction. If the local save fails, the steps already done in this same
- * registration are undone through a {@link RegistrationCompensator}. The remaining steps (client profile,
- * verification email) are added by later tasks.
+ * Steps 1-5 of the registration: rules, uniqueness, user in the identity provider, the account in one short
+ * local transaction. If a later step fails, the steps already done in this same
+ * registration are undone through a {@link RegistrationCompensator}. Step 5 creates the client profile; the
+ * verification email (step 6) is added by a later task.
  */
 @Service
 public class RegistrationServiceImpl implements RegistrationService {
@@ -47,18 +49,21 @@ public class RegistrationServiceImpl implements RegistrationService {
     private final RoleRepository roles;
     private final AuditLogRepository audit;
     private final IdentityProvider identityProvider;
+    private final ClientProfileGateway clientProfiles;
     private final Clock clock;
     private final TransactionTemplate transaction;
     private final TransactionTemplate auditTransaction;
 
     public RegistrationServiceImpl(RegistrationPolicy policy, AccountRepository accounts, RoleRepository roles,
-                                   AuditLogRepository audit, IdentityProvider identityProvider, Clock clock,
+                                   AuditLogRepository audit, IdentityProvider identityProvider,
+                                   ClientProfileGateway clientProfiles, Clock clock,
                                    PlatformTransactionManager transactionManager) {
         this.policy = policy;
         this.accounts = accounts;
         this.roles = roles;
         this.audit = audit;
         this.identityProvider = identityProvider;
+        this.clientProfiles = clientProfiles;
         this.clock = clock;
         this.transaction = new TransactionTemplate(transactionManager);
         // A failure record must survive the rollback of the registration.
@@ -87,32 +92,70 @@ public class RegistrationServiceImpl implements RegistrationService {
         String firebaseUid = identityProvider.createUser(email, request.password());
         RegistrationCompensator undo = new RegistrationCompensator();
         undo.register("identity-user", () -> identityProvider.deleteUser(firebaseUid));
+        Long accountId = null;
         try {
-            Account saved = transaction.execute(status -> {
-                Role role = roles.findByName(CLIENT_ROLE)
-                    .orElseThrow(() -> new IllegalStateException("Role CLIENT is not seeded"));
-                Account account = accounts.saveAndFlush(Account.builder()
-                    .firebaseUid(firebaseUid)
-                    .email(email)
-                    .username(username)
-                    .documentType(request.documentType())
-                    .documentNumber(documentNumber)
-                    .birthDate(request.birthDate())
-                    .role(role)
-                    .dataConsentAt(clock.instant())
-                    .dataPolicyVersion(request.policyVersion())
-                    .build());
-                audit.save(new AuditLog(account.getId(), AUDIT_ACTION, AUDIT_MODULE, "SUCCESS", ip));
-                return account;
-            });
+            Account saved = saveAccount(request, email, username, documentNumber, firebaseUid);
+            accountId = saved.getId();
+            registerAccountUndo(undo, accountId);
+            createClientProfile(undo, accountId, request);
+            recordSuccess(accountId, ip);
             return new RegisterResponse(saved.getId(), saved.getEmail(), saved.getUsername(), saved.getStatus());
         } catch (RuntimeException e) {
-            auditCompensationFailures(undo.undoAll(), null, ip);
+            auditCompensationFailures(undo.undoAll(), accountId, ip);
             if (e instanceof DataIntegrityViolationException dive) {
                 throw new ConflictException(conflictMessage(dive));
             }
             throw e;
         }
+    }
+
+    /** Step 4: the account, in one short local transaction. */
+    private Account saveAccount(RegisterRequest request, String email, String username, String documentNumber,
+                                String firebaseUid) {
+        return transaction.execute(status -> {
+            Role role = roles.findByName(CLIENT_ROLE)
+                .orElseThrow(() -> new IllegalStateException("Role CLIENT is not seeded"));
+            return accounts.saveAndFlush(Account.builder()
+                .firebaseUid(firebaseUid)
+                .email(email)
+                .username(username)
+                .documentType(request.documentType())
+                .documentNumber(documentNumber)
+                .birthDate(request.birthDate())
+                .role(role)
+                .dataConsentAt(clock.instant())
+                .dataPolicyVersion(request.policyVersion())
+                .build());
+        });
+    }
+
+    /**
+     * Physical delete (exception to RN-08, pending instructor confirmation): only the row created by this same
+     * registration, which cannot have history yet.
+     */
+    private void registerAccountUndo(RegistrationCompensator undo, long accountId) {
+        undo.register("account", () -> transaction.executeWithoutResult(status -> accounts.deleteById(accountId)));
+    }
+
+    /**
+     * Step 5. The undo is registered first: after a timeout the profile may exist on the other side, and
+     * deleting an unknown profile is not an error. A 409 here is not "the user's profile already exists"
+     * (the account id is new), so it is reported as a failure of the other service.
+     */
+    private void createClientProfile(RegistrationCompensator undo, long accountId, RegisterRequest request) {
+        undo.register("client-profile", () -> clientProfiles.deleteProfile(accountId));
+        try {
+            clientProfiles.createProfile(new ClientProfileGateway.NewClientProfile(
+                accountId, request.fullName().strip(), request.phone().strip()));
+        } catch (ConflictException e) {
+            throw new ExternalServiceException("client-service is unavailable");
+        }
+    }
+
+    /** The success record is written last, so a registration that gets undone is never audited as successful. */
+    private void recordSuccess(long accountId, String ip) {
+        transaction.executeWithoutResult(
+            status -> audit.save(new AuditLog(accountId, AUDIT_ACTION, AUDIT_MODULE, "SUCCESS", ip)));
     }
 
     static String normalizeEmail(String email) {

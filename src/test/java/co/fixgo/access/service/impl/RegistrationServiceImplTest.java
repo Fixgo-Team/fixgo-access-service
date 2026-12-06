@@ -8,7 +8,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import co.fixgo.access.client.ClientProfileGateway;
 import co.fixgo.access.client.IdentityProvider;
+import co.fixgo.access.client.fake.FakeClientProfileGateway;
 import co.fixgo.access.client.fake.FakeIdentityProvider;
 import co.fixgo.access.dto.RegisterRequest;
 import co.fixgo.access.dto.RegisterResponse;
@@ -57,14 +59,16 @@ class RegistrationServiceImplTest {
     @Mock PlatformTransactionManager transactionManager;
 
     private FakeIdentityProvider identity;
+    private FakeClientProfileGateway clientProfiles;
     private RegistrationServiceImpl service;
     private Role clientRole;
 
     @BeforeEach
     void setUp() {
         identity = new FakeIdentityProvider();
+        clientProfiles = new FakeClientProfileGateway();
         service = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts, roles, audit,
-            identity, CLOCK, transactionManager);
+            identity, clientProfiles, CLOCK, transactionManager);
         when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         clientRole = newRole("CLIENT");
         when(roles.findByName("CLIENT")).thenReturn(Optional.of(clientRole));
@@ -103,6 +107,7 @@ class RegistrationServiceImplTest {
         assertThat(response.username()).isEqualTo("anap");
         assertThat(response.status()).isEqualTo(AccountStatus.PENDING_VERIFICATION);
         assertThat(identity.size()).isEqualTo(1);
+        assertThat(clientProfiles.contains(42L)).isTrue();
 
         ArgumentCaptor<Account> captor = ArgumentCaptor.forClass(Account.class);
         verify(accounts).saveAndFlush(captor.capture());
@@ -228,7 +233,7 @@ class RegistrationServiceImplTest {
         when(flaky.createUser(anyString(), anyString())).thenReturn("uid-1");
         org.mockito.Mockito.doThrow(new ExternalServiceException("down")).when(flaky).deleteUser("uid-1");
         RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
-            roles, audit, flaky, CLOCK, transactionManager);
+            roles, audit, flaky, clientProfiles, CLOCK, transactionManager);
         when(accounts.saveAndFlush(any(Account.class))).thenThrow(new IllegalArgumentException("boom"));
         when(audit.save(any(AuditLog.class))).thenThrow(new IllegalStateException("audit down"));
 
@@ -252,7 +257,7 @@ class RegistrationServiceImplTest {
         when(flaky.createUser(anyString(), anyString())).thenReturn("uid-1");
         org.mockito.Mockito.doThrow(new ExternalServiceException("down")).when(flaky).deleteUser("uid-1");
         RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
-            roles, audit, flaky, CLOCK, transactionManager);
+            roles, audit, flaky, clientProfiles, CLOCK, transactionManager);
         when(accounts.saveAndFlush(any(Account.class))).thenThrow(new IllegalArgumentException("boom"));
 
         assertThatThrownBy(() -> s.register(request("a@example.com", "anap", "1000000000"), "10.0.0.1"))
@@ -262,5 +267,120 @@ class RegistrationServiceImplTest {
         verify(audit, org.mockito.Mockito.atLeastOnce()).save(captor.capture());
         assertThat(captor.getAllValues()).extracting(AuditLog::getAction)
             .contains("REGISTER_COMPENSATION_FAILED:identity-user");
+    }
+
+    // ---- step 5: client profile and generalized compensation ----
+
+    @Test
+    void whenTheProfileCannotBeCreatedEverythingIsUndone() {
+        clientProfiles.failNextCallWith(new ExternalServiceException("client-service is unavailable"));
+
+        assertThatThrownBy(() -> service.register(request("a@example.com", "anap", "1000000000"), "10.0.0.1"))
+            .isInstanceOf(ExternalServiceException.class);
+
+        assertThat(identity.size()).isZero();
+        assertThat(clientProfiles.size()).isZero();
+        verify(accounts).deleteById(42L);
+        assertThat(lastAudit().getResult()).isEqualTo("FAILURE");
+        assertThat(lastAudit().getAction()).isEqualTo("REGISTER");
+    }
+
+    @Test
+    void aRegistrationThatIsUndoneIsNeverAuditedAsSuccessful() {
+        clientProfiles.failNextCallWith(new ExternalServiceException("down"));
+
+        assertThatThrownBy(() -> service.register(request("a@example.com", "anap", "1000000000"), null))
+            .isInstanceOf(ExternalServiceException.class);
+
+        ArgumentCaptor<AuditLog> captor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(audit, org.mockito.Mockito.atLeastOnce()).save(captor.capture());
+        assertThat(captor.getAllValues()).extracting(AuditLog::getResult).doesNotContain("SUCCESS");
+    }
+
+    @Test
+    void aTimeoutStillDeletesTheProfileThatMayExistOnTheOtherSide() {
+        ClientProfileGateway gateway = org.mockito.Mockito.mock(ClientProfileGateway.class);
+        org.mockito.Mockito.doThrow(new ExternalServiceException("timeout")).when(gateway).createProfile(any());
+        RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
+            roles, audit, identity, gateway, CLOCK, transactionManager);
+
+        assertThatThrownBy(() -> s.register(request("a@example.com", "anap", "1000000000"), null))
+            .isInstanceOf(ExternalServiceException.class);
+
+        verify(gateway).deleteProfile(42L);
+        verify(accounts).deleteById(42L);
+        assertThat(identity.size()).isZero();
+    }
+
+    @Test
+    void aConflictFromClientServiceIsReportedAsAnUnavailableService() {
+        ClientProfileGateway gateway = org.mockito.Mockito.mock(ClientProfileGateway.class);
+        org.mockito.Mockito.doThrow(new ConflictException("The account already has a client profile"))
+            .when(gateway).createProfile(any());
+        RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
+            roles, audit, identity, gateway, CLOCK, transactionManager);
+
+        assertThatThrownBy(() -> s.register(request("a@example.com", "anap", "1000000000"), null))
+            .isInstanceOf(ExternalServiceException.class)
+            .hasMessageNotContaining("already");
+        verify(accounts).deleteById(42L);
+        assertThat(identity.size()).isZero();
+    }
+
+    @Test
+    void theProfileReceivesTheAccountIdNameAndPhone() {
+        ClientProfileGateway gateway = org.mockito.Mockito.mock(ClientProfileGateway.class);
+        RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
+            roles, audit, identity, gateway, CLOCK, transactionManager);
+
+        s.register(request("a@example.com", "anap", "1000000000"), null);
+
+        ArgumentCaptor<ClientProfileGateway.NewClientProfile> captor =
+            ArgumentCaptor.forClass(ClientProfileGateway.NewClientProfile.class);
+        verify(gateway).createProfile(captor.capture());
+        assertThat(captor.getValue().accountId()).isEqualTo(42L);
+        assertThat(captor.getValue().fullName()).isEqualTo("Ana Perez");
+        assertThat(captor.getValue().phone()).isEqualTo("3000000000");
+        verify(gateway, never()).deleteProfile(org.mockito.ArgumentMatchers.anyLong());
+    }
+
+    @Test
+    void everyUndoIsTriedEvenWhenSomeFailAndEachOrphanIsAudited() {
+        ClientProfileGateway gateway = org.mockito.Mockito.mock(ClientProfileGateway.class);
+        org.mockito.Mockito.doThrow(new ExternalServiceException("down")).when(gateway).createProfile(any());
+        org.mockito.Mockito.doThrow(new ExternalServiceException("down")).when(gateway).deleteProfile(42L);
+        org.mockito.Mockito.doThrow(new IllegalStateException("db down")).when(accounts).deleteById(42L);
+        IdentityProvider flaky = org.mockito.Mockito.mock(IdentityProvider.class);
+        when(flaky.createUser(anyString(), anyString())).thenReturn("uid-1");
+        org.mockito.Mockito.doThrow(new ExternalServiceException("down")).when(flaky).deleteUser("uid-1");
+        RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
+            roles, audit, flaky, gateway, CLOCK, transactionManager);
+
+        assertThatThrownBy(() -> s.register(request("a@example.com", "anap", "1000000000"), null))
+            .isInstanceOf(ExternalServiceException.class).hasMessage("down");
+
+        verify(gateway).deleteProfile(42L);
+        verify(accounts).deleteById(42L);
+        verify(flaky).deleteUser("uid-1");
+        ArgumentCaptor<AuditLog> captor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(audit, org.mockito.Mockito.atLeastOnce()).save(captor.capture());
+        assertThat(captor.getAllValues()).extracting(AuditLog::getAction).contains(
+            "REGISTER_COMPENSATION_FAILED:client-profile",
+            "REGISTER_COMPENSATION_FAILED:account",
+            "REGISTER_COMPENSATION_FAILED:identity-user");
+        assertThat(captor.getAllValues()).filteredOn(a -> a.getAction().startsWith("REGISTER_COMPENSATION"))
+            .allMatch(a -> a.getUserId() == null || a.getUserId() == 42L);
+    }
+
+    @Test
+    void ifTheSuccessAuditCannotBeWrittenTheRegistrationIsUndone() {
+        when(audit.save(any(AuditLog.class))).thenThrow(new IllegalStateException("audit down"));
+
+        assertThatThrownBy(() -> service.register(request("a@example.com", "anap", "1000000000"), null))
+            .isInstanceOf(IllegalStateException.class);
+
+        assertThat(clientProfiles.size()).isZero();
+        assertThat(identity.size()).isZero();
+        verify(accounts).deleteById(42L);
     }
 }
