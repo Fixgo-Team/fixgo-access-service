@@ -40,8 +40,13 @@ springdoc:
 fixgo:
   integrations:
     # "fake" uses in-memory Firebase, client-service and notification-service (development only).
-    # Anything else expects the real adapters, which do not exist yet.
+    # Anything else expects the real adapters, of which only client-service exists today.
     mode: ${INTEGRATIONS_MODE:real}
+    # Per-integration override (fake | real); blank means "use mode". Lets one service mix real and fake
+    # neighbours, for example the Docker Compose integration test (real client-service, fake the rest).
+    identity: ${INTEGRATIONS_IDENTITY:}
+    client-service: ${INTEGRATIONS_CLIENT_SERVICE:}
+    notification: ${INTEGRATIONS_NOTIFICATION:}
   http:
     # true only behind the API Gateway: the audited IP then comes from X-Forwarded-For.
     trust-forwarded-for: ${TRUST_FORWARDED_FOR:false}

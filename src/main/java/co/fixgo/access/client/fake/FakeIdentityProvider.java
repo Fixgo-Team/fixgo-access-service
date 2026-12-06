@@ -5,12 +5,12 @@ import co.fixgo.access.exception.ConflictException;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import co.fixgo.access.config.ConditionalOnIntegration;
 import org.springframework.stereotype.Component;
 
-/** In-memory identity provider for development and tests. Active only with fixgo.integrations.mode=fake. */
+/** In-memory identity provider for development and tests. Active only when the identity integration is in fake mode. */
 @Component
-@ConditionalOnProperty(prefix = "fixgo.integrations", name = "mode", havingValue = "fake")
+@ConditionalOnIntegration(port = "identity", mode = "fake")
 public class FakeIdentityProvider implements IdentityProvider {
 
     private final Map<String, String> emailByUid = new ConcurrentHashMap<>();
