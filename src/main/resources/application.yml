@@ -36,3 +36,12 @@ springdoc:
   swagger-ui:
     enabled: ${SWAGGER_ENABLED:true}
     path: /swagger-ui.html
+
+fixgo:
+  integrations:
+    # "fake" uses in-memory Firebase, client-service and notification-service (development only).
+    # Anything else expects the real adapters, which do not exist yet.
+    mode: ${INTEGRATIONS_MODE:real}
+  external:
+    connect-timeout: ${EXTERNAL_CONNECT_TIMEOUT:2s}
+    read-timeout: ${EXTERNAL_READ_TIMEOUT:2s}

@@ -34,6 +34,7 @@ services:
       DB_USERNAME: ${DB_USERNAME:?set DB_USERNAME in .env}
       DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
+      INTEGRATIONS_MODE: ${INTEGRATIONS_MODE:-fake}
     ports:
       - "8081:8081"
 
