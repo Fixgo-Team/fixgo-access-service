@@ -1,0 +1,5 @@
+# Tests use the in-memory fakes for Firebase, client-service and notification-service.
+# (Spring Boot also loads classpath:/config/application.yml, with priority over the main one.)
+fixgo:
+  integrations:
+    mode: fake
