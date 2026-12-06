@@ -13,7 +13,7 @@ public record ErrorResponse(
     @Schema(example = "Validation failed") String title,
     @Schema(example = "400") int status,
     @Schema(example = "One or more fields are invalid") String detail,
-    @Schema(example = "/api/auth/register") String instance,
+    @Schema(example = "/auth/register") String instance,
     @Schema(description = "Stable machine-readable code", example = "VALIDATION_ERROR") String code,
     @Schema(example = "2026-12-06T10:00:00Z") String timestamp,
     @Schema(description = "Only present on validation errors") List<FieldError> errors
