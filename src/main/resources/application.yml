@@ -42,6 +42,9 @@ fixgo:
     # "fake" uses in-memory Firebase, client-service and notification-service (development only).
     # Anything else expects the real adapters, which do not exist yet.
     mode: ${INTEGRATIONS_MODE:real}
+  http:
+    # true only behind the API Gateway: the audited IP then comes from X-Forwarded-For.
+    trust-forwarded-for: ${TRUST_FORWARDED_FOR:false}
   external:
     connect-timeout: ${EXTERNAL_CONNECT_TIMEOUT:2s}
     read-timeout: ${EXTERNAL_READ_TIMEOUT:2s}
