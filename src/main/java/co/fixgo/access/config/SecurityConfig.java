@@ -27,7 +27,7 @@ public class SecurityConfig {
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http,
-            @Value("${springdoc.api-docs.enabled:true}") boolean docsEnabled) throws Exception {
+            @Value("${springdoc.api-docs.enabled:false}") boolean docsEnabled) throws Exception {
         JsonMapper mapper = JsonMapper.builder().build();
         http.csrf(AbstractHttpConfigurer::disable)
             .httpBasic(AbstractHttpConfigurer::disable)
