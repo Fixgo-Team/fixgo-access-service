@@ -14,6 +14,7 @@ import co.fixgo.access.repository.AuditLogRepository;
 import co.fixgo.access.repository.RoleRepository;
 import co.fixgo.access.service.RegistrationService;
 import java.time.Clock;
+import java.util.List;
 import java.util.Locale;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,9 +26,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Steps 1-4 of the registration: rules, uniqueness, user in the identity provider, then the account and its
- * audit record in one short local transaction. If the local save fails, the identity-provider user created
- * in this same registration is removed. The remaining steps (client profile, verification email) are added
- * by later tasks.
+ * audit record in one short local transaction. If the local save fails, the steps already done in this same
+ * registration are undone through a {@link RegistrationCompensator}. The remaining steps (client profile,
+ * verification email) are added by later tasks.
  */
 @Service
 public class RegistrationServiceImpl implements RegistrationService {
@@ -37,6 +38,7 @@ public class RegistrationServiceImpl implements RegistrationService {
     static final String CLIENT_ROLE = "CLIENT";
     static final String AUDIT_MODULE = "AUTH";
     static final String AUDIT_ACTION = "REGISTER";
+    static final String COMPENSATION_FAILED_ACTION = "REGISTER_COMPENSATION_FAILED";
     static final int USERNAME_MIN = 3;
     static final int USERNAME_MAX = 50;
 
@@ -83,6 +85,8 @@ public class RegistrationServiceImpl implements RegistrationService {
         checkUniqueness(email, username, request, documentNumber);
 
         String firebaseUid = identityProvider.createUser(email, request.password());
+        RegistrationCompensator undo = new RegistrationCompensator();
+        undo.register("identity-user", () -> identityProvider.deleteUser(firebaseUid));
         try {
             Account saved = transaction.execute(status -> {
                 Role role = roles.findByName(CLIENT_ROLE)
@@ -103,7 +107,7 @@ public class RegistrationServiceImpl implements RegistrationService {
             });
             return new RegisterResponse(saved.getId(), saved.getEmail(), saved.getUsername(), saved.getStatus());
         } catch (RuntimeException e) {
-            removeIdentityUser(firebaseUid);
+            auditCompensationFailures(undo.undoAll(), null, ip);
             if (e instanceof DataIntegrityViolationException dive) {
                 throw new ConflictException(conflictMessage(dive));
             }
@@ -165,13 +169,15 @@ public class RegistrationServiceImpl implements RegistrationService {
         return "The account already exists";
     }
 
-    private void removeIdentityUser(String firebaseUid) {
-        try {
-            identityProvider.deleteUser(firebaseUid);
-        } catch (RuntimeException e) {
-            // Left for the generalized compensation of a later task; never hide the original failure.
-            log.error("Could not remove the identity-provider user created by a failed registration: {}",
-                e.getClass().getSimpleName());
+    /** A step that could not be undone leaves an orphan: record it (names only) for a later reconciliation. */
+    private void auditCompensationFailures(List<String> failedSteps, Long accountId, String ip) {
+        for (String step : failedSteps) {
+            try {
+                auditTransaction.executeWithoutResult(status -> audit.save(
+                    new AuditLog(accountId, COMPENSATION_FAILED_ACTION + ":" + step, AUDIT_MODULE, "FAILURE", ip)));
+            } catch (RuntimeException e) {
+                log.error("Could not record the failed compensation of '{}': {}", step, e.getClass().getSimpleName());
+            }
         }
     }
 

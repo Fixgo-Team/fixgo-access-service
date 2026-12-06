@@ -245,4 +245,22 @@ class RegistrationServiceImplTest {
         assertThat(captor.getValue().toString()).doesNotContain("claveSegura1");
         assertThat(lastAudit().toString()).doesNotContain("claveSegura1");
     }
+
+    @Test
+    void aCleanupThatFailsLeavesAnAuditRecordNamingTheOrphanStep() {
+        IdentityProvider flaky = org.mockito.Mockito.mock(IdentityProvider.class);
+        when(flaky.createUser(anyString(), anyString())).thenReturn("uid-1");
+        org.mockito.Mockito.doThrow(new ExternalServiceException("down")).when(flaky).deleteUser("uid-1");
+        RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
+            roles, audit, flaky, CLOCK, transactionManager);
+        when(accounts.saveAndFlush(any(Account.class))).thenThrow(new IllegalArgumentException("boom"));
+
+        assertThatThrownBy(() -> s.register(request("a@example.com", "anap", "1000000000"), "10.0.0.1"))
+            .hasMessage("boom");
+
+        ArgumentCaptor<AuditLog> captor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(audit, org.mockito.Mockito.atLeastOnce()).save(captor.capture());
+        assertThat(captor.getAllValues()).extracting(AuditLog::getAction)
+            .contains("REGISTER_COMPENSATION_FAILED:identity-user");
+    }
 }
