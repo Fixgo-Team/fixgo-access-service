@@ -45,3 +45,8 @@ fixgo:
   external:
     connect-timeout: ${EXTERNAL_CONNECT_TIMEOUT:2s}
     read-timeout: ${EXTERNAL_READ_TIMEOUT:2s}
+  client-service:
+    base-url: ${CLIENT_SERVICE_URL:http://localhost:8086}
+  internal:
+    # Shared key for /internal/** calls between services. Environment only, never in the repository.
+    key: ${INTERNAL_API_KEY:}
