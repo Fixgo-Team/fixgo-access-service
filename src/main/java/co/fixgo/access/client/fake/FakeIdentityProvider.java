@@ -32,6 +32,12 @@ public class FakeIdentityProvider implements IdentityProvider {
     }
 
     @Override
+    public String verificationLink(String email) {
+        failure.throwIfArmed();
+        return "https://fake-identity.local/verify?token=" + sequence.incrementAndGet();
+    }
+
+    @Override
     public void deleteUser(String uid) {
         failure.throwIfArmed();
         emailByUid.remove(uid);

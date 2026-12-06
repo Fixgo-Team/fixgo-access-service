@@ -10,7 +10,9 @@ import static org.mockito.Mockito.when;
 
 import co.fixgo.access.client.ClientProfileGateway;
 import co.fixgo.access.client.IdentityProvider;
+import co.fixgo.access.client.VerificationEmailSender;
 import co.fixgo.access.client.fake.FakeClientProfileGateway;
+import co.fixgo.access.client.fake.FakeVerificationEmailSender;
 import co.fixgo.access.client.fake.FakeIdentityProvider;
 import co.fixgo.access.dto.RegisterRequest;
 import co.fixgo.access.dto.RegisterResponse;
@@ -60,6 +62,7 @@ class RegistrationServiceImplTest {
 
     private FakeIdentityProvider identity;
     private FakeClientProfileGateway clientProfiles;
+    private FakeVerificationEmailSender emails;
     private RegistrationServiceImpl service;
     private Role clientRole;
 
@@ -67,8 +70,9 @@ class RegistrationServiceImplTest {
     void setUp() {
         identity = new FakeIdentityProvider();
         clientProfiles = new FakeClientProfileGateway();
+        emails = new FakeVerificationEmailSender();
         service = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts, roles, audit,
-            identity, clientProfiles, CLOCK, transactionManager);
+            identity, clientProfiles, emails, CLOCK, transactionManager);
         when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         clientRole = newRole("CLIENT");
         when(roles.findByName("CLIENT")).thenReturn(Optional.of(clientRole));
@@ -108,6 +112,8 @@ class RegistrationServiceImplTest {
         assertThat(response.status()).isEqualTo(AccountStatus.PENDING_VERIFICATION);
         assertThat(identity.size()).isEqualTo(1);
         assertThat(clientProfiles.contains(42L)).isTrue();
+        assertThat(emails.sent()).hasSize(1);
+        assertThat(emails.sent().get(0).recipient()).isEqualTo("ana.perez@example.com");
 
         ArgumentCaptor<Account> captor = ArgumentCaptor.forClass(Account.class);
         verify(accounts).saveAndFlush(captor.capture());
@@ -233,7 +239,7 @@ class RegistrationServiceImplTest {
         when(flaky.createUser(anyString(), anyString())).thenReturn("uid-1");
         org.mockito.Mockito.doThrow(new ExternalServiceException("down")).when(flaky).deleteUser("uid-1");
         RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
-            roles, audit, flaky, clientProfiles, CLOCK, transactionManager);
+            roles, audit, flaky, clientProfiles, emails, CLOCK, transactionManager);
         when(accounts.saveAndFlush(any(Account.class))).thenThrow(new IllegalArgumentException("boom"));
         when(audit.save(any(AuditLog.class))).thenThrow(new IllegalStateException("audit down"));
 
@@ -257,7 +263,7 @@ class RegistrationServiceImplTest {
         when(flaky.createUser(anyString(), anyString())).thenReturn("uid-1");
         org.mockito.Mockito.doThrow(new ExternalServiceException("down")).when(flaky).deleteUser("uid-1");
         RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
-            roles, audit, flaky, clientProfiles, CLOCK, transactionManager);
+            roles, audit, flaky, clientProfiles, emails, CLOCK, transactionManager);
         when(accounts.saveAndFlush(any(Account.class))).thenThrow(new IllegalArgumentException("boom"));
 
         assertThatThrownBy(() -> s.register(request("a@example.com", "anap", "1000000000"), "10.0.0.1"))
@@ -302,7 +308,7 @@ class RegistrationServiceImplTest {
         ClientProfileGateway gateway = org.mockito.Mockito.mock(ClientProfileGateway.class);
         org.mockito.Mockito.doThrow(new ExternalServiceException("timeout")).when(gateway).createProfile(any());
         RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
-            roles, audit, identity, gateway, CLOCK, transactionManager);
+            roles, audit, identity, gateway, emails, CLOCK, transactionManager);
 
         assertThatThrownBy(() -> s.register(request("a@example.com", "anap", "1000000000"), null))
             .isInstanceOf(ExternalServiceException.class);
@@ -318,7 +324,7 @@ class RegistrationServiceImplTest {
         org.mockito.Mockito.doThrow(new ConflictException("The account already has a client profile"))
             .when(gateway).createProfile(any());
         RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
-            roles, audit, identity, gateway, CLOCK, transactionManager);
+            roles, audit, identity, gateway, emails, CLOCK, transactionManager);
 
         assertThatThrownBy(() -> s.register(request("a@example.com", "anap", "1000000000"), null))
             .isInstanceOf(ExternalServiceException.class)
@@ -331,7 +337,7 @@ class RegistrationServiceImplTest {
     void theProfileReceivesTheAccountIdNameAndPhone() {
         ClientProfileGateway gateway = org.mockito.Mockito.mock(ClientProfileGateway.class);
         RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
-            roles, audit, identity, gateway, CLOCK, transactionManager);
+            roles, audit, identity, gateway, emails, CLOCK, transactionManager);
 
         s.register(request("a@example.com", "anap", "1000000000"), null);
 
@@ -354,7 +360,7 @@ class RegistrationServiceImplTest {
         when(flaky.createUser(anyString(), anyString())).thenReturn("uid-1");
         org.mockito.Mockito.doThrow(new ExternalServiceException("down")).when(flaky).deleteUser("uid-1");
         RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
-            roles, audit, flaky, gateway, CLOCK, transactionManager);
+            roles, audit, flaky, gateway, emails, CLOCK, transactionManager);
 
         assertThatThrownBy(() -> s.register(request("a@example.com", "anap", "1000000000"), null))
             .isInstanceOf(ExternalServiceException.class).hasMessage("down");
@@ -382,5 +388,59 @@ class RegistrationServiceImplTest {
         assertThat(clientProfiles.size()).isZero();
         assertThat(identity.size()).isZero();
         verify(accounts).deleteById(42L);
+    }
+
+    // ---- step 6: verification email ----
+
+    @Test
+    void ifTheEmailCannotBeRequestedEverythingIsUndone() {
+        emails.failNextCallWith(new ExternalServiceException("notification-service is unavailable"));
+
+        assertThatThrownBy(() -> service.register(request("a@example.com", "anap", "1000000000"), null))
+            .isInstanceOf(ExternalServiceException.class);
+
+        assertThat(emails.sent()).isEmpty();
+        assertThat(clientProfiles.size()).isZero();
+        assertThat(identity.size()).isZero();
+        verify(accounts).deleteById(42L);
+        ArgumentCaptor<AuditLog> captor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(audit, org.mockito.Mockito.atLeastOnce()).save(captor.capture());
+        assertThat(captor.getAllValues()).extracting(AuditLog::getResult).doesNotContain("SUCCESS");
+    }
+
+    @Test
+    void ifTheVerificationLinkCannotBeGeneratedEverythingIsUndone() {
+        IdentityProvider idp = org.mockito.Mockito.mock(IdentityProvider.class);
+        when(idp.createUser(anyString(), anyString())).thenReturn("uid-1");
+        when(idp.verificationLink(anyString())).thenThrow(new ExternalServiceException("firebase down"));
+        RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
+            roles, audit, idp, clientProfiles, emails, CLOCK, transactionManager);
+
+        assertThatThrownBy(() -> s.register(request("a@example.com", "anap", "1000000000"), null))
+            .isInstanceOf(ExternalServiceException.class);
+
+        assertThat(emails.sent()).isEmpty();
+        assertThat(clientProfiles.size()).isZero();
+        verify(idp).deleteUser("uid-1");
+        verify(accounts).deleteById(42L);
+    }
+
+    @Test
+    void theLinkIsNeverPartOfTheEmailToString() {
+        VerificationEmailSender.VerificationEmail email =
+            new VerificationEmailSender.VerificationEmail("a@example.com", "https://x/secret-token");
+        assertThat(email.toString()).doesNotContain("secret-token");
+    }
+
+    @Test
+    void aFailureAfterTheEmailWasSentStillUndoesTheRest() {
+        when(audit.save(any(AuditLog.class))).thenThrow(new IllegalStateException("audit down"));
+
+        assertThatThrownBy(() -> service.register(request("a@example.com", "anap", "1000000000"), null))
+            .isInstanceOf(IllegalStateException.class);
+
+        assertThat(emails.sent()).hasSize(1); // cannot be taken back
+        assertThat(clientProfiles.size()).isZero();
+        assertThat(identity.size()).isZero();
     }
 }

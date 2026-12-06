@@ -2,6 +2,7 @@ package co.fixgo.access.service.impl;
 
 import co.fixgo.access.client.ClientProfileGateway;
 import co.fixgo.access.client.IdentityProvider;
+import co.fixgo.access.client.VerificationEmailSender;
 import co.fixgo.access.dto.RegisterRequest;
 import co.fixgo.access.dto.RegisterResponse;
 import co.fixgo.access.exception.ConflictException;
@@ -27,10 +28,10 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Steps 1-5 of the registration: rules, uniqueness, user in the identity provider, the account in one short
+ * Steps 1-6 of the registration: rules, uniqueness, user in the identity provider, the account in one short
  * local transaction. If a later step fails, the steps already done in this same
- * registration are undone through a {@link RegistrationCompensator}. Step 5 creates the client profile; the
- * verification email (step 6) is added by a later task.
+ * registration are undone through a {@link RegistrationCompensator}. Step 5 creates the client profile and
+ * step 6 requests the verification email.
  */
 @Service
 public class RegistrationServiceImpl implements RegistrationService {
@@ -50,13 +51,15 @@ public class RegistrationServiceImpl implements RegistrationService {
     private final AuditLogRepository audit;
     private final IdentityProvider identityProvider;
     private final ClientProfileGateway clientProfiles;
+    private final VerificationEmailSender emailSender;
     private final Clock clock;
     private final TransactionTemplate transaction;
     private final TransactionTemplate auditTransaction;
 
     public RegistrationServiceImpl(RegistrationPolicy policy, AccountRepository accounts, RoleRepository roles,
                                    AuditLogRepository audit, IdentityProvider identityProvider,
-                                   ClientProfileGateway clientProfiles, Clock clock,
+                                   ClientProfileGateway clientProfiles, VerificationEmailSender emailSender,
+                                   Clock clock,
                                    PlatformTransactionManager transactionManager) {
         this.policy = policy;
         this.accounts = accounts;
@@ -64,6 +67,7 @@ public class RegistrationServiceImpl implements RegistrationService {
         this.audit = audit;
         this.identityProvider = identityProvider;
         this.clientProfiles = clientProfiles;
+        this.emailSender = emailSender;
         this.clock = clock;
         this.transaction = new TransactionTemplate(transactionManager);
         // A failure record must survive the rollback of the registration.
@@ -98,6 +102,7 @@ public class RegistrationServiceImpl implements RegistrationService {
             accountId = saved.getId();
             registerAccountUndo(undo, accountId);
             createClientProfile(undo, accountId, request);
+            sendVerificationEmail(email);
             recordSuccess(accountId, ip);
             return new RegisterResponse(saved.getId(), saved.getEmail(), saved.getUsername(), saved.getStatus());
         } catch (RuntimeException e) {
@@ -150,6 +155,14 @@ public class RegistrationServiceImpl implements RegistrationService {
         } catch (ConflictException e) {
             throw new ExternalServiceException("client-service is unavailable");
         }
+    }
+
+    /**
+     * Step 6. Nothing to undo: an email cannot be taken back, and the link points to a user that the
+     * compensation removes. Without verification the account cannot log in anyway.
+     */
+    private void sendVerificationEmail(String email) {
+        emailSender.send(new VerificationEmailSender.VerificationEmail(email, identityProvider.verificationLink(email)));
     }
 
     /** The success record is written last, so a registration that gets undone is never audited as successful. */
