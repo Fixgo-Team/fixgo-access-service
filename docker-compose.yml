@@ -1,4 +1,6 @@
 # Development only. Credentials come from .env (not committed).
+# Run only MySQL for local tests:  docker compose up -d mysql
+# Run everything:                  docker compose up -d --build
 services:
   mysql:
     image: mysql:8
@@ -18,6 +20,22 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+
+  access-service:
+    build: .
+    image: fixgo-access-service:local
+    container_name: fixgo-access-service
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 8081
+      DB_URL: jdbc:mysql://mysql:3306/fixgo_access?useUnicode=true&characterEncoding=utf8&connectionTimeZone=UTC
+      DB_USERNAME: ${DB_USERNAME:?set DB_USERNAME in .env}
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
+    ports:
+      - "8081:8081"
 
 volumes:
   access-mysql-data:
