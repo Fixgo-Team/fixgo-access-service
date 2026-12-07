@@ -7,6 +7,7 @@ import co.fixgo.access.dto.RegisterRequest;
 import co.fixgo.access.dto.RegisterResponse;
 import co.fixgo.access.exception.ConflictException;
 import co.fixgo.access.exception.ExternalServiceException;
+import co.fixgo.access.exception.ExternalServiceOutcomeUnknownException;
 import co.fixgo.access.exception.FieldValidationException;
 import co.fixgo.access.model.Account;
 import co.fixgo.access.model.AuditLog;
@@ -15,10 +16,12 @@ import co.fixgo.access.policy.RegistrationPolicy;
 import co.fixgo.access.repository.AccountRepository;
 import co.fixgo.access.repository.AuditLogRepository;
 import co.fixgo.access.repository.RoleRepository;
+import co.fixgo.access.service.ProfileCleanup;
 import co.fixgo.access.service.RegistrationService;
 import java.time.Clock;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -51,6 +54,7 @@ public class RegistrationServiceImpl implements RegistrationService {
     private final AuditLogRepository audit;
     private final IdentityProvider identityProvider;
     private final ClientProfileGateway clientProfiles;
+    private final ProfileCleanup profileCleanup;
     private final VerificationEmailSender emailSender;
     private final Clock clock;
     private final TransactionTemplate transaction;
@@ -58,7 +62,8 @@ public class RegistrationServiceImpl implements RegistrationService {
 
     public RegistrationServiceImpl(RegistrationPolicy policy, AccountRepository accounts, RoleRepository roles,
                                    AuditLogRepository audit, IdentityProvider identityProvider,
-                                   ClientProfileGateway clientProfiles, VerificationEmailSender emailSender,
+                                   ClientProfileGateway clientProfiles, ProfileCleanup profileCleanup,
+                                   VerificationEmailSender emailSender,
                                    Clock clock,
                                    PlatformTransactionManager transactionManager) {
         this.policy = policy;
@@ -67,6 +72,7 @@ public class RegistrationServiceImpl implements RegistrationService {
         this.audit = audit;
         this.identityProvider = identityProvider;
         this.clientProfiles = clientProfiles;
+        this.profileCleanup = profileCleanup;
         this.emailSender = emailSender;
         this.clock = clock;
         this.transaction = new TransactionTemplate(transactionManager);
@@ -143,17 +149,22 @@ public class RegistrationServiceImpl implements RegistrationService {
     }
 
     /**
-     * Step 5. The undo is registered first: after a timeout the profile may exist on the other side, and
-     * deleting an unknown profile is not an error. A 409 here is not "the user's profile already exists"
-     * (the account id is new), so it is reported as a failure of the other service.
+     * Step 5. The undo is registered first: after a timeout the profile may exist on the other side, or appear
+     * there later. If the call got no answer, the undo retries the delete (a 404 proves nothing yet) and queues
+     * what it cannot settle for the reconciliation. A 409 here is not "the user's profile already exists" (the
+     * account id is new), so it is reported as a failure of the other service.
      */
     private void createClientProfile(RegistrationCompensator undo, long accountId, RegisterRequest request) {
-        undo.register("client-profile", () -> clientProfiles.deleteProfile(accountId));
+        AtomicBoolean outcomeUnknown = new AtomicBoolean(false);
+        undo.register("client-profile", () -> profileCleanup.undo(accountId, outcomeUnknown.get()));
         try {
             clientProfiles.createProfile(new ClientProfileGateway.NewClientProfile(
                 accountId, request.fullName().strip(), request.phone().strip()));
         } catch (ConflictException e) {
             throw new ExternalServiceException("client-service is unavailable");
+        } catch (ExternalServiceOutcomeUnknownException e) {
+            outcomeUnknown.set(true);
+            throw e;
         }
     }
 

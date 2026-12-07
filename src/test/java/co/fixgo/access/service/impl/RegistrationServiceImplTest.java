@@ -19,6 +19,11 @@ import co.fixgo.access.dto.RegisterResponse;
 import co.fixgo.access.exception.BusinessRuleException;
 import co.fixgo.access.exception.ConflictException;
 import co.fixgo.access.exception.ExternalServiceException;
+import co.fixgo.access.exception.ExternalServiceOutcomeUnknownException;
+import co.fixgo.access.config.ProfileCleanupProperties;
+import co.fixgo.access.service.ProfileCleanup;
+import co.fixgo.access.service.ProfileCleanupQueue;
+import java.time.Duration;
 import co.fixgo.access.exception.FieldValidationException;
 import co.fixgo.access.model.Account;
 import co.fixgo.access.model.AccountStatus;
@@ -64,6 +69,8 @@ class RegistrationServiceImplTest {
     private FakeClientProfileGateway clientProfiles;
     private FakeVerificationEmailSender emails;
     private RegistrationServiceImpl service;
+    private ProfileCleanup cleaner;
+    private final ProfileCleanupQueue queue = org.mockito.Mockito.mock(ProfileCleanupQueue.class);
     private Role clientRole;
 
     @BeforeEach
@@ -71,8 +78,9 @@ class RegistrationServiceImplTest {
         identity = new FakeIdentityProvider();
         clientProfiles = new FakeClientProfileGateway();
         emails = new FakeVerificationEmailSender();
+        cleaner = cleanerOf(clientProfiles);
         service = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts, roles, audit,
-            identity, clientProfiles, emails, CLOCK, transactionManager);
+            identity, clientProfiles, cleaner, emails, CLOCK, transactionManager);
         when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         clientRole = newRole("CLIENT");
         when(roles.findByName("CLIENT")).thenReturn(Optional.of(clientRole));
@@ -81,6 +89,13 @@ class RegistrationServiceImplTest {
             ReflectionTestUtils.setField(a, "id", 42L);
             return a;
         });
+    }
+
+    /** Real cleaner over the given gateway: no waiting between retries, queue mocked. */
+    private ProfileCleanup cleanerOf(ClientProfileGateway gateway) {
+        return new ClientProfileCleaner(gateway, queue, new ProfileCleanupProperties(
+            List.of(Duration.ofSeconds(1), Duration.ofSeconds(2)), Duration.ofMinutes(10), 10,
+            Duration.ofMinutes(1), Duration.ofHours(1), Duration.ofMinutes(1), true), d -> { });
     }
 
     private static Role newRole(String name) {
@@ -239,7 +254,7 @@ class RegistrationServiceImplTest {
         when(flaky.createUser(anyString(), anyString())).thenReturn("uid-1");
         org.mockito.Mockito.doThrow(new ExternalServiceException("down")).when(flaky).deleteUser("uid-1");
         RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
-            roles, audit, flaky, clientProfiles, emails, CLOCK, transactionManager);
+            roles, audit, flaky, clientProfiles, cleaner, emails, CLOCK, transactionManager);
         when(accounts.saveAndFlush(any(Account.class))).thenThrow(new IllegalArgumentException("boom"));
         when(audit.save(any(AuditLog.class))).thenThrow(new IllegalStateException("audit down"));
 
@@ -263,7 +278,7 @@ class RegistrationServiceImplTest {
         when(flaky.createUser(anyString(), anyString())).thenReturn("uid-1");
         org.mockito.Mockito.doThrow(new ExternalServiceException("down")).when(flaky).deleteUser("uid-1");
         RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
-            roles, audit, flaky, clientProfiles, emails, CLOCK, transactionManager);
+            roles, audit, flaky, clientProfiles, cleaner, emails, CLOCK, transactionManager);
         when(accounts.saveAndFlush(any(Account.class))).thenThrow(new IllegalArgumentException("boom"));
 
         assertThatThrownBy(() -> s.register(request("a@example.com", "anap", "1000000000"), "10.0.0.1"))
@@ -306,9 +321,11 @@ class RegistrationServiceImplTest {
     @Test
     void aTimeoutStillDeletesTheProfileThatMayExistOnTheOtherSide() {
         ClientProfileGateway gateway = org.mockito.Mockito.mock(ClientProfileGateway.class);
-        org.mockito.Mockito.doThrow(new ExternalServiceException("timeout")).when(gateway).createProfile(any());
+        org.mockito.Mockito.doThrow(new ExternalServiceOutcomeUnknownException("timeout")).when(gateway)
+            .createProfile(any());
+        when(gateway.deleteProfile(42L)).thenReturn(ClientProfileGateway.DeleteResult.DELETED);
         RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
-            roles, audit, identity, gateway, emails, CLOCK, transactionManager);
+            roles, audit, identity, gateway, cleanerOf(gateway), emails, CLOCK, transactionManager);
 
         assertThatThrownBy(() -> s.register(request("a@example.com", "anap", "1000000000"), null))
             .isInstanceOf(ExternalServiceException.class);
@@ -324,7 +341,7 @@ class RegistrationServiceImplTest {
         org.mockito.Mockito.doThrow(new ConflictException("The account already has a client profile"))
             .when(gateway).createProfile(any());
         RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
-            roles, audit, identity, gateway, emails, CLOCK, transactionManager);
+            roles, audit, identity, gateway, cleanerOf(gateway), emails, CLOCK, transactionManager);
 
         assertThatThrownBy(() -> s.register(request("a@example.com", "anap", "1000000000"), null))
             .isInstanceOf(ExternalServiceException.class)
@@ -337,7 +354,7 @@ class RegistrationServiceImplTest {
     void theProfileReceivesTheAccountIdNameAndPhone() {
         ClientProfileGateway gateway = org.mockito.Mockito.mock(ClientProfileGateway.class);
         RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
-            roles, audit, identity, gateway, emails, CLOCK, transactionManager);
+            roles, audit, identity, gateway, cleanerOf(gateway), emails, CLOCK, transactionManager);
 
         s.register(request("a@example.com", "anap", "1000000000"), null);
 
@@ -351,6 +368,38 @@ class RegistrationServiceImplTest {
     }
 
     @Test
+    void afterATimeoutANotFoundDeleteIsRetriedUntilTheLateProfileIsDeleted() {
+        ClientProfileGateway gateway = org.mockito.Mockito.mock(ClientProfileGateway.class);
+        org.mockito.Mockito.doThrow(new ExternalServiceOutcomeUnknownException("timeout")).when(gateway)
+            .createProfile(any());
+        when(gateway.deleteProfile(42L)).thenReturn(ClientProfileGateway.DeleteResult.NOT_FOUND,
+            ClientProfileGateway.DeleteResult.DELETED);
+        RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
+            roles, audit, identity, gateway, cleanerOf(gateway), emails, CLOCK, transactionManager);
+
+        assertThatThrownBy(() -> s.register(request("a@example.com", "anap", "1000000000"), null))
+            .isInstanceOf(ExternalServiceOutcomeUnknownException.class);
+
+        verify(gateway, org.mockito.Mockito.times(2)).deleteProfile(42L);
+        verify(queue, never()).enqueue(org.mockito.ArgumentMatchers.anyLong());
+    }
+
+    @Test
+    void aNotFoundDeleteAfterAnAnsweredFailureIsFinalAndNothingIsRetried() {
+        ClientProfileGateway gateway = org.mockito.Mockito.mock(ClientProfileGateway.class);
+        org.mockito.Mockito.doThrow(new ExternalServiceException("refused")).when(gateway).createProfile(any());
+        when(gateway.deleteProfile(42L)).thenReturn(ClientProfileGateway.DeleteResult.NOT_FOUND);
+        RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
+            roles, audit, identity, gateway, cleanerOf(gateway), emails, CLOCK, transactionManager);
+
+        assertThatThrownBy(() -> s.register(request("a@example.com", "anap", "1000000000"), null))
+            .isInstanceOf(ExternalServiceException.class);
+
+        verify(gateway).deleteProfile(42L);
+        verify(queue, never()).enqueue(org.mockito.ArgumentMatchers.anyLong());
+    }
+
+    @Test
     void everyUndoIsTriedEvenWhenSomeFailAndEachOrphanIsAudited() {
         ClientProfileGateway gateway = org.mockito.Mockito.mock(ClientProfileGateway.class);
         org.mockito.Mockito.doThrow(new ExternalServiceException("down")).when(gateway).createProfile(any());
@@ -360,7 +409,7 @@ class RegistrationServiceImplTest {
         when(flaky.createUser(anyString(), anyString())).thenReturn("uid-1");
         org.mockito.Mockito.doThrow(new ExternalServiceException("down")).when(flaky).deleteUser("uid-1");
         RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
-            roles, audit, flaky, gateway, emails, CLOCK, transactionManager);
+            roles, audit, flaky, gateway, cleanerOf(gateway), emails, CLOCK, transactionManager);
 
         assertThatThrownBy(() -> s.register(request("a@example.com", "anap", "1000000000"), null))
             .isInstanceOf(ExternalServiceException.class).hasMessage("down");
@@ -414,7 +463,7 @@ class RegistrationServiceImplTest {
         when(idp.createUser(anyString(), anyString())).thenReturn("uid-1");
         when(idp.verificationLink(anyString())).thenThrow(new ExternalServiceException("firebase down"));
         RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
-            roles, audit, idp, clientProfiles, emails, CLOCK, transactionManager);
+            roles, audit, idp, clientProfiles, cleaner, emails, CLOCK, transactionManager);
 
         assertThatThrownBy(() -> s.register(request("a@example.com", "anap", "1000000000"), null))
             .isInstanceOf(ExternalServiceException.class);
