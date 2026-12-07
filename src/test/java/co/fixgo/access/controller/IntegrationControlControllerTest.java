@@ -71,6 +71,13 @@ class IntegrationControlControllerTest {
     class WithoutTheProfile {
 
         @Autowired MockMvc mvc;
+        @Autowired org.springframework.context.ApplicationContext context;
+
+        @Test
+        void noTestSupportBeanExists() {
+            assertThat(context.getBeanNamesForType(IntegrationControlController.class)).isEmpty();
+            assertThat(context.getBeanNamesForType(co.fixgo.access.config.IntegrationSecurityConfig.class)).isEmpty();
+        }
 
         @Test
         void theEndpointsAreNotReachable() throws Exception {
