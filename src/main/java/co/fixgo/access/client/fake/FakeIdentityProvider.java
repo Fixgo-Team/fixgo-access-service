@@ -1,8 +1,10 @@
 package co.fixgo.access.client.fake;
 
+import co.fixgo.access.client.CredentialVerifier;
 import co.fixgo.access.client.IdentityProvider;
 import co.fixgo.access.exception.ConflictException;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import co.fixgo.access.config.ConditionalOnIntegration;
@@ -11,9 +13,10 @@ import org.springframework.stereotype.Component;
 /** In-memory identity provider for development and tests. Active only when the identity integration is in fake mode. */
 @Component
 @ConditionalOnIntegration(port = "identity", mode = "fake")
-public class FakeIdentityProvider implements IdentityProvider {
+public class FakeIdentityProvider implements IdentityProvider, CredentialVerifier {
 
     private final Map<String, String> emailByUid = new ConcurrentHashMap<>();
+    private final Map<String, String> passwordByUid = new ConcurrentHashMap<>();
     private final AtomicLong sequence = new AtomicLong();
     private final FailureInjection failure = new FailureInjection();
 
@@ -29,6 +32,7 @@ public class FakeIdentityProvider implements IdentityProvider {
             // already stored in the accounts table (UNIQUE firebase_uid), as real Firebase never does.
             String uid = "fake-uid-" + java.util.UUID.randomUUID();
             emailByUid.put(uid, normalized);
+            passwordByUid.put(uid, password);
             return uid;
         }
     }
@@ -43,6 +47,18 @@ public class FakeIdentityProvider implements IdentityProvider {
     public void deleteUser(String uid) {
         failure.throwIfArmed();
         emailByUid.remove(uid);
+        passwordByUid.remove(uid);
+    }
+
+    @Override
+    public Optional<IdentitySession> verify(String email, String password) {
+        failure.throwIfArmed();
+        String normalized = email.toLowerCase();
+        return emailByUid.entrySet().stream()
+            .filter(user -> user.getValue().equals(normalized) && password.equals(passwordByUid.get(user.getKey())))
+            .findFirst()
+            .map(user -> new IdentitySession(user.getKey(), "fake-id-token-" + sequence.incrementAndGet(),
+                "fake-refresh-token-" + sequence.incrementAndGet(), 3600));
     }
 
     public boolean contains(String uid) {

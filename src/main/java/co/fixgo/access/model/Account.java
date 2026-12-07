@@ -121,8 +121,17 @@ public class Account {
         return lockedUntil != null && lockedUntil.isAfter(now);
     }
 
-    /** Registers a failed login; locks the account once maxAttempts is reached (RF1.2). */
+    /**
+     * Registers a failed login; locks the account once maxAttempts consecutive ones are reached (RF1.2). A failure
+     * during a lock neither counts nor extends it, and an expired lock starts the count again.
+     */
     public void registerFailedAttempt(int maxAttempts, Duration lockDuration, Instant now) {
+        if (isLocked(now)) {
+            return;
+        }
+        if (lockedUntil != null) {
+            resetFailedAttempts();
+        }
         failedAttempts++;
         if (failedAttempts >= maxAttempts) {
             lockedUntil = now.plus(lockDuration);

@@ -45,6 +45,34 @@ class AccountTest {
     }
 
     @Test
+    void anExpiredLockStartsTheCountAgain() {
+        Account a = newAccount();
+        for (int i = 0; i < 5; i++) {
+            a.registerFailedAttempt(5, Duration.ofMinutes(15), NOW);
+        }
+        Instant afterLock = NOW.plus(Duration.ofMinutes(15));
+
+        a.registerFailedAttempt(5, Duration.ofMinutes(15), afterLock);
+
+        assertThat(a.getFailedAttempts()).isEqualTo(1);
+        assertThat(a.isLocked(afterLock)).isFalse();
+        assertThat(a.getLockedUntil()).isNull();
+    }
+
+    @Test
+    void aFailureDuringTheLockNeitherCountsNorExtendsIt() {
+        Account a = newAccount();
+        for (int i = 0; i < 5; i++) {
+            a.registerFailedAttempt(5, Duration.ofMinutes(15), NOW);
+        }
+
+        a.registerFailedAttempt(5, Duration.ofMinutes(15), NOW.plus(Duration.ofMinutes(10)));
+
+        assertThat(a.getFailedAttempts()).isEqualTo(5);
+        assertThat(a.getLockedUntil()).isEqualTo(NOW.plus(Duration.ofMinutes(15)));
+    }
+
+    @Test
     void resetClearsCounterAndLock() {
         Account a = newAccount();
         for (int i = 0; i < 5; i++) {
