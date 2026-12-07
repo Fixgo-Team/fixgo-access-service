@@ -6,3 +6,5 @@ fixgo:
   # The scheduled reconciliation is tested directly, not on a timer inside every context test.
   profile-cleanup:
     enabled: false
+  account-lock:
+    enabled: false

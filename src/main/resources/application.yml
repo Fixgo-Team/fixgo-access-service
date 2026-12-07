@@ -58,6 +58,11 @@ fixgo:
   internal:
     # Shared key for /internal/** calls between services. Environment only, never in the repository.
     key: ${INTERNAL_API_KEY:}
+  account-lock:
+    # Re-enables in the identity provider the users whose lock is over, and retries pending disables (RNF-18).
+    # The interval is a team proposal, not an SRS value: a lock can last up to 15 minutes plus this.
+    sync-interval: ${ACCOUNT_LOCK_SYNC_INTERVAL:30s}
+    enabled: ${ACCOUNT_LOCK_SYNC_ENABLED:true}
   profile-cleanup:
     # Client profile left behind by a failed registration (team proposal, not SRS values).
     # In-request retry of a delete that answered 404, only when the creation got no answer: wait before it.

@@ -2,6 +2,7 @@ package co.fixgo.access.client.fake;
 
 import co.fixgo.access.client.CredentialVerifier;
 import co.fixgo.access.client.IdentityProvider;
+import co.fixgo.access.client.IdentityUserLock;
 import co.fixgo.access.exception.ConflictException;
 import java.util.Map;
 import java.util.Optional;
@@ -14,11 +15,12 @@ import org.springframework.stereotype.Component;
 /** In-memory identity provider for development and tests. Active only when the identity integration is in fake mode. */
 @Component
 @ConditionalOnIntegration(port = "identity", mode = "fake")
-public class FakeIdentityProvider implements IdentityProvider, CredentialVerifier {
+public class FakeIdentityProvider implements IdentityProvider, CredentialVerifier, IdentityUserLock {
 
     private final Map<String, String> emailByUid = new ConcurrentHashMap<>();
     private final Map<String, String> passwordByUid = new ConcurrentHashMap<>();
     private final Set<String> verifiedUids = ConcurrentHashMap.newKeySet();
+    private final Set<String> disabledUids = ConcurrentHashMap.newKeySet();
     private final AtomicLong sequence = new AtomicLong();
     private final FailureInjection failure = new FailureInjection();
 
@@ -51,6 +53,21 @@ public class FakeIdentityProvider implements IdentityProvider, CredentialVerifie
         emailByUid.remove(uid);
         passwordByUid.remove(uid);
         verifiedUids.remove(uid);
+        disabledUids.remove(uid);
+    }
+
+    @Override
+    public void disableUser(String uid) {
+        failure.throwIfArmed();
+        if (emailByUid.containsKey(uid)) {
+            disabledUids.add(uid);
+        }
+    }
+
+    @Override
+    public void enableUser(String uid) {
+        failure.throwIfArmed();
+        disabledUids.remove(uid);
     }
 
     @Override
@@ -59,6 +76,7 @@ public class FakeIdentityProvider implements IdentityProvider, CredentialVerifie
         String normalized = email.toLowerCase();
         return emailByUid.entrySet().stream()
             .filter(user -> user.getValue().equals(normalized) && password.equals(passwordByUid.get(user.getKey())))
+            .filter(user -> !disabledUids.contains(user.getKey()))
             .findFirst()
             .map(user -> new IdentitySession(user.getKey(), "fake-id-token-" + sequence.incrementAndGet(),
                 "fake-refresh-token-" + sequence.incrementAndGet(), 3600, verifiedUids.contains(user.getKey())));
@@ -67,6 +85,10 @@ public class FakeIdentityProvider implements IdentityProvider, CredentialVerifie
     /** Stands for the user following the verification link (RF1.1). */
     public void markEmailVerified(String uid) {
         verifiedUids.add(uid);
+    }
+
+    public boolean isDisabled(String uid) {
+        return disabledUids.contains(uid);
     }
 
     public boolean contains(String uid) {

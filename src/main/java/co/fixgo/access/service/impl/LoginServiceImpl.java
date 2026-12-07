@@ -30,7 +30,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * The per-IP limit goes first. The identity provider is asked outside any transaction. The outcome is then settled in one short transaction
  * with the account row locked: counter, attempt history and audit change together, and simultaneous attempts are
- * decided one after another. The exception is thrown after the commit, so a failure is never rolled back.
+ * decided one after another. The exception is thrown after the commit, so a failure is never rolled back. A new lock
+ * is then applied in the identity provider too (RNF-18).
  */
 @Service
 public class LoginServiceImpl implements LoginService {
@@ -52,13 +53,15 @@ public class LoginServiceImpl implements LoginService {
     private final AccountAccessPolicy accessPolicy;
     private final LoginRateLimiter rateLimiter;
     private final AccountMapper mapper;
+    private final AccountLockSynchronizer lockSynchronizer;
     private final Clock clock;
     private final TransactionTemplate transaction;
 
     public LoginServiceImpl(AccountRepository accounts, LoginAttemptRepository attempts, AuditLogRepository audit,
                             CredentialVerifier credentials, LoginLockPolicy lockPolicy,
                             AccountAccessPolicy accessPolicy, LoginRateLimiter rateLimiter, AccountMapper mapper,
-                            Clock clock, PlatformTransactionManager transactionManager) {
+                            AccountLockSynchronizer lockSynchronizer, Clock clock,
+                            PlatformTransactionManager transactionManager) {
         this.accounts = accounts;
         this.attempts = attempts;
         this.audit = audit;
@@ -67,6 +70,7 @@ public class LoginServiceImpl implements LoginService {
         this.accessPolicy = accessPolicy;
         this.rateLimiter = rateLimiter;
         this.mapper = mapper;
+        this.lockSynchronizer = lockSynchronizer;
         this.clock = clock;
         this.transaction = new TransactionTemplate(transactionManager);
     }
@@ -86,7 +90,7 @@ public class LoginServiceImpl implements LoginService {
         Optional<Account> account = accounts.findByEmail(email);
 
         // While locked the provider is not even asked.
-        if (account.filter(found -> found.isLocked(clock.instant())).isPresent()) {
+        if (account.filter(found -> found.isLoginBlocked(clock.instant())).isPresent()) {
             recordFailure(account.get().getId(), origin);
             throw new InvalidCredentialsException();
         }
@@ -106,6 +110,9 @@ public class LoginServiceImpl implements LoginService {
         }
         Long accountId = account.get().getId();
         Outcome outcome = transaction.execute(status -> settle(accountId, session, origin));
+        if (outcome.lockedUid() != null) {
+            lockSynchronizer.disable(accountId, outcome.lockedUid());
+        }
         if (outcome.refusal() != null) {
             throw outcome.refusal();
         }
@@ -116,7 +123,7 @@ public class LoginServiceImpl implements LoginService {
         Account account = accounts.findByIdForUpdate(accountId).orElseThrow(InvalidCredentialsException::new);
         Instant now = clock.instant();
         // Locked by other attempts while this one waited for the provider: refused even with the right password.
-        if (account.isLocked(now)) {
+        if (account.isLoginBlocked(now)) {
             record(accountId, origin, false);
             return Outcome.refused(new InvalidCredentialsException());
         }
@@ -126,6 +133,7 @@ public class LoginServiceImpl implements LoginService {
             record(accountId, origin, false);
             if (account.isLocked(now)) {
                 audit(accountId, LOCKED_ACTION, "SUCCESS", origin);
+                return new Outcome(null, new InvalidCredentialsException(), account.getFirebaseUid());
             }
             return Outcome.refused(new InvalidCredentialsException());
         }
@@ -143,7 +151,7 @@ public class LoginServiceImpl implements LoginService {
         }
         record(accountId, origin, true);
         return new Outcome(new LoginResponse(granted.idToken(), granted.refreshToken(), granted.expiresInSeconds(),
-            mapper.toResponse(account)), null);
+            mapper.toResponse(account)), null, null);
     }
 
     private void recordFailure(Long accountId, Origin origin) {
@@ -172,11 +180,14 @@ public class LoginServiceImpl implements LoginService {
     private record Origin(String email, String ip, String userAgent, boolean rememberMe) {
     }
 
-    /** What the transaction decided: a response or the reason to refuse, thrown once it has committed. */
-    private record Outcome(LoginResponse response, BusinessException refusal) {
+    /**
+     * What the transaction decided: a response or the reason to refuse, thrown once it has committed, and the user to
+     * disable if this attempt locked the account.
+     */
+    private record Outcome(LoginResponse response, BusinessException refusal, String lockedUid) {
 
         static Outcome refused(BusinessException refusal) {
-            return new Outcome(null, refusal);
+            return new Outcome(null, refusal, null);
         }
     }
 }

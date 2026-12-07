@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import co.fixgo.access.client.CredentialVerifier;
+import co.fixgo.access.client.IdentityUserLock;
 import co.fixgo.access.client.fake.FakeIdentityProvider;
 import co.fixgo.access.dto.LoginRequest;
 import co.fixgo.access.dto.LoginResponse;
@@ -71,12 +72,14 @@ class LoginServiceImplTest {
     private final FakeIdentityProvider identity = new FakeIdentityProvider();
     private final MutableClock clock = new MutableClock();
     private LoginService service;
+    private AccountLockSynchronizer synchronizer;
     private String email;
     private String uid;
     private Long accountId;
 
     @BeforeEach
     void createAccount() {
+        synchronizer = synchronizerWith(identity);
         service = serviceWith(identity);
         String tag = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
         email = "login-" + tag + "@example.com";
@@ -101,7 +104,25 @@ class LoginServiceImplTest {
 
     private LoginService serviceWith(CredentialVerifier verifier, LoginRateLimiter limiter) {
         return new LoginServiceImpl(accounts, attempts, audit, verifier, policy, new AccountAccessPolicy(), limiter,
-            new AccountMapper(), clock, transactions);
+            new AccountMapper(), synchronizer, clock, transactions);
+    }
+
+    private AccountLockSynchronizer synchronizerWith(IdentityUserLock lock) {
+        return new AccountLockSynchronizer(accounts, audit, lock, clock, transactions);
+    }
+
+    private IdentityUserLock unavailableProvider() {
+        return new IdentityUserLock() {
+            @Override
+            public void disableUser(String user) {
+                throw new ExternalServiceException("firebase timed out");
+            }
+
+            @Override
+            public void enableUser(String user) {
+                throw new ExternalServiceException("firebase timed out");
+            }
+        };
     }
 
     private LoginResponse login(String password) {
@@ -161,6 +182,7 @@ class LoginServiceImplTest {
         assertThat(audited("LOGIN", "FAILURE")).isEqualTo(6);
 
         clock.advance(Duration.ofMinutes(1));
+        synchronizer.runOnce();
         login(PASSWORD);
         assertThat(account().getFailedAttempts()).isZero();
         assertThat(account().getLockedUntil()).isNull();
@@ -183,11 +205,82 @@ class LoginServiceImplTest {
     void oneFailureAfterTheLockExpiresDoesNotLockAgain() {
         fail(5);
         clock.advance(Duration.ofMinutes(15));
+        synchronizer.runOnce();
 
         fail(1);
 
         assertThat(account().getFailedAttempts()).isEqualTo(1);
         assertThat(account().isLocked(clock.instant())).isFalse();
+        login(PASSWORD);
+    }
+
+    @Test
+    void theFifthFailureDisablesTheUserSoADirectLoginInTheProviderIsRejected() {
+        fail(4);
+        assertThat(identity.isDisabled(uid)).isFalse();
+
+        fail(1);
+
+        assertThat(identity.verify(email, PASSWORD)).isEmpty();
+        assertThat(account().isProviderEnablePending()).isTrue();
+        assertThat(account().getProviderDisabledAt()).isEqualTo(clock.instant());
+    }
+
+    @Test
+    void theUserIsEnabledOnlyOnceTheLockIsOverEvenAfterARestart() {
+        fail(5);
+        clock.advance(Duration.ofMinutes(15).minusSeconds(1));
+        synchronizer.runOnce();
+        assertThat(identity.isDisabled(uid)).isTrue();
+
+        clock.advance(Duration.ofSeconds(1));
+        // A new instance only has what is in the database (RNF-29).
+        synchronizerWith(identity).runOnce();
+        synchronizer.runOnce();
+
+        assertThat(identity.verify(email, PASSWORD)).isPresent();
+        assertThat(account().isProviderEnablePending()).isFalse();
+        assertThat(account().getProviderDisabledAt()).isNull();
+        assertThat(audited("ACCOUNT_UNLOCKED", "SUCCESS")).isEqualTo(1);
+    }
+
+    @Test
+    void anAttemptAfterTheLockButBeforeTheUserIsEnabledDoesNotCount() {
+        fail(5);
+        clock.advance(Duration.ofMinutes(15));
+
+        fail(1);
+
+        assertThat(account().getFailedAttempts()).isEqualTo(5);
+        synchronizer.runOnce();
+        login(PASSWORD);
+    }
+
+    @Test
+    void aFailedDisableStillAnswers401AndIsRetried() {
+        synchronizer = synchronizerWith(unavailableProvider());
+        service = serviceWith(identity);
+
+        fail(5);
+
+        assertThat(account().isProviderEnablePending()).isTrue();
+        assertThat(account().getProviderDisabledAt()).isNull();
+        synchronizerWith(identity).runOnce();
+        assertThat(identity.isDisabled(uid)).isTrue();
+        assertThat(account().getProviderDisabledAt()).isNotNull();
+    }
+
+    @Test
+    void aFailedEnableKeepsTheAccountBlockedAndIsRetried() {
+        fail(5);
+        clock.advance(Duration.ofMinutes(15));
+
+        synchronizerWith(unavailableProvider()).runOnce();
+
+        assertThat(account().isProviderEnablePending()).isTrue();
+        assertThat(audited("ACCOUNT_UNLOCKED", "SUCCESS")).isZero();
+        synchronizer.runOnce();
+        assertThat(identity.isDisabled(uid)).isFalse();
         login(PASSWORD);
     }
 

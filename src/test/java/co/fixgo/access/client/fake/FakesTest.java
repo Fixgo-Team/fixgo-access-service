@@ -54,6 +54,24 @@ class FakesTest {
     }
 
     @Test
+    void aDisabledUserCannotSignInUntilEnabledAgain() {
+        FakeIdentityProvider idp = new FakeIdentityProvider();
+        String uid = idp.createUser("ana@example.com", "claveSegura1");
+
+        idp.disableUser(uid);
+        idp.disableUser(uid); // idempotent
+        assertThat(idp.verify("ana@example.com", "claveSegura1")).isEmpty();
+
+        idp.enableUser(uid);
+        idp.enableUser(uid);
+        assertThat(idp.verify("ana@example.com", "claveSegura1")).isPresent();
+
+        idp.disableUser("unknown");
+        idp.enableUser("unknown");
+        assertThat(idp.isDisabled("unknown")).isFalse();
+    }
+
+    @Test
     void profileGatewayCreatesRejectsDuplicatesAndDeletes() {
         FakeClientProfileGateway gateway = new FakeClientProfileGateway();
         gateway.createProfile(new NewClientProfile(7L, "Ana Perez", "3000000000"));
