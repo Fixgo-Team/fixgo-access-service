@@ -16,11 +16,13 @@ public interface CredentialVerifier {
     Optional<IdentitySession> verify(String email, String password);
 
     /** What the provider issues on a successful login. The tokens are credentials: never log them. */
-    record IdentitySession(String uid, String idToken, String refreshToken, long expiresInSeconds) {
+    record IdentitySession(String uid, String idToken, String refreshToken, long expiresInSeconds,
+                           boolean emailVerified) {
 
         @Override
         public String toString() {
-            return "IdentitySession[uid=" + uid + ", expiresInSeconds=" + expiresInSeconds + ", tokens=***]";
+            return "IdentitySession[uid=" + uid + ", expiresInSeconds=" + expiresInSeconds + ", emailVerified="
+                + emailVerified + ", tokens=***]";
         }
     }
 }

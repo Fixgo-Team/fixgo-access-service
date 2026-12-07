@@ -6,17 +6,23 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import co.fixgo.access.client.CredentialVerifier;
 import co.fixgo.access.client.fake.FakeIdentityProvider;
 import co.fixgo.access.dto.LoginRequest;
+import co.fixgo.access.dto.LoginResponse;
+import co.fixgo.access.exception.AccountNotActiveException;
 import co.fixgo.access.exception.ExternalServiceException;
 import co.fixgo.access.exception.InvalidCredentialsException;
+import co.fixgo.access.exception.TooManyAttemptsException;
+import co.fixgo.access.mapper.AccountMapper;
 import co.fixgo.access.model.Account;
+import co.fixgo.access.model.AccountStatus;
 import co.fixgo.access.model.DocumentType;
+import co.fixgo.access.policy.AccountAccessPolicy;
 import co.fixgo.access.policy.LoginLockPolicy;
 import co.fixgo.access.repository.AccountRepository;
 import co.fixgo.access.repository.AuditLogRepository;
 import co.fixgo.access.repository.LoginAttemptRepository;
 import co.fixgo.access.repository.RoleRepository;
+import co.fixgo.access.service.LoginRateLimiter;
 import co.fixgo.access.service.LoginService;
-import co.fixgo.access.service.LoginService.AuthenticatedLogin;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -66,6 +72,7 @@ class LoginServiceImplTest {
     private final MutableClock clock = new MutableClock();
     private LoginService service;
     private String email;
+    private String uid;
     private Long accountId;
 
     @BeforeEach
@@ -73,7 +80,8 @@ class LoginServiceImplTest {
         service = serviceWith(identity);
         String tag = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
         email = "login-" + tag + "@example.com";
-        String uid = identity.createUser(email, PASSWORD);
+        uid = identity.createUser(email, PASSWORD);
+        identity.markEmailVerified(uid);
         accountId = accounts.save(Account.builder()
             .firebaseUid(uid).email(email).username("l" + tag)
             .documentType(DocumentType.CC).documentNumber(tag)
@@ -88,11 +96,16 @@ class LoginServiceImplTest {
     }
 
     private LoginService serviceWith(CredentialVerifier verifier) {
-        return new LoginServiceImpl(accounts, attempts, audit, verifier, policy, clock, transactions);
+        return serviceWith(verifier, ip -> { });
     }
 
-    private AuthenticatedLogin login(String password) {
-        return service.authenticate(new LoginRequest(email, password, false), IP, AGENT);
+    private LoginService serviceWith(CredentialVerifier verifier, LoginRateLimiter limiter) {
+        return new LoginServiceImpl(accounts, attempts, audit, verifier, policy, new AccountAccessPolicy(), limiter,
+            new AccountMapper(), clock, transactions);
+    }
+
+    private LoginResponse login(String password) {
+        return service.login(new LoginRequest(email, password, false), IP, AGENT);
     }
 
     private void fail(int times) {
@@ -117,11 +130,14 @@ class LoginServiceImplTest {
 
     @Test
     void aSuccessfulLoginReturnsTheSessionAndRecordsDateIpAndUserAgent() {
-        AuthenticatedLogin result = service.authenticate(
+        LoginResponse result = service.login(
             new LoginRequest("  " + email.toUpperCase() + " ", PASSWORD, false), IP, AGENT);
 
-        assertThat(result.accountId()).isEqualTo(accountId);
-        assertThat(result.session().uid()).isEqualTo(account().getFirebaseUid());
+        assertThat(result.account().id()).isEqualTo(accountId);
+        assertThat(result.account().role()).isEqualTo("CLIENT");
+        assertThat(result.accessToken()).isNotBlank();
+        assertThat(result.refreshToken()).isNotBlank();
+        assertThat(result.expiresInSeconds()).isEqualTo(3600);
         var row = jdbc.queryForMap("select * from login_attempts where account_id = ?", accountId);
         assertThat(row.get("email")).isEqualTo(email);
         assertThat(row.get("ip")).isEqualTo(IP);
@@ -201,7 +217,7 @@ class LoginServiceImplTest {
         String unknown = "x".repeat(300) + UUID.randomUUID() + "@example.com";
         String stored = unknown.substring(0, 254);
         try {
-            assertThatThrownBy(() -> service.authenticate(
+            assertThatThrownBy(() -> service.login(
                     new LoginRequest(unknown, WRONG, false), " ", "a".repeat(499) + "😀"))
                 .isInstanceOf(InvalidCredentialsException.class).hasMessage("Invalid email or password");
 
@@ -217,7 +233,7 @@ class LoginServiceImplTest {
     @Test
     void aSessionOfAnotherProviderUserIsRefused() {
         service = serviceWith((who, password) ->
-            java.util.Optional.of(new CredentialVerifier.IdentitySession("other-uid", "i", "r", 3600)));
+            java.util.Optional.of(new CredentialVerifier.IdentitySession("other-uid", "i", "r", 3600, true)));
 
         fail(1);
 
@@ -274,6 +290,84 @@ class LoginServiceImplTest {
         assertThat(account().getFailedAttempts()).isEqualTo(5);
         assertThat(recorded(false)).isEqualTo(threads);
         assertThat(audited("ACCOUNT_LOCKED", "SUCCESS")).isEqualTo(1);
+    }
+
+    private void setStatus(AccountStatus status) {
+        jdbc.update("update accounts set status = ? where id = ?", status.name(), accountId);
+    }
+
+    @Test
+    void theFirstLoginWithAVerifiedEmailActivatesTheAccountOnce() {
+        assertThat(account().getStatus()).isEqualTo(AccountStatus.PENDING_VERIFICATION);
+
+        assertThat(login(PASSWORD).account().status()).isEqualTo(AccountStatus.ACTIVE);
+        login(PASSWORD);
+
+        assertThat(account().getStatus()).isEqualTo(AccountStatus.ACTIVE);
+        assertThat(audited("ACCOUNT_ACTIVATED", "SUCCESS")).isEqualTo(1);
+    }
+
+    @Test
+    void anUnverifiedEmailIsRefusedAndTheAccountStaysPending() {
+        service = serviceWith((who, password) -> java.util.Optional.of(
+            new CredentialVerifier.IdentitySession(uid, "i", "r", 3600, false)));
+
+        assertThatThrownBy(() -> login(PASSWORD)).isInstanceOf(AccountNotActiveException.class)
+            .hasMessage("Verify your email before signing in");
+
+        assertThat(account().getStatus()).isEqualTo(AccountStatus.PENDING_VERIFICATION);
+        assertThat(recorded(false)).isEqualTo(1);
+        assertThat(recorded(true)).isZero();
+    }
+
+    @Test
+    void suspendedAndDeactivatedAccountsAreRefusedAndTheRightPasswordResetsTheCount() {
+        for (AccountStatus status : List.of(AccountStatus.SUSPENDED, AccountStatus.DEACTIVATED)) {
+            setStatus(status);
+            fail(4);
+
+            assertThatThrownBy(() -> login(PASSWORD)).isInstanceOf(AccountNotActiveException.class);
+
+            assertThat(account().getFailedAttempts()).isZero();
+            assertThat(account().getStatus()).isEqualTo(status);
+        }
+        assertThat(recorded(true)).isZero();
+    }
+
+    @Test
+    void anAnonymizedAccountLooksLikeAnUnknownOne() {
+        setStatus(AccountStatus.ANONYMIZED);
+
+        assertThatThrownBy(() -> login(PASSWORD)).isInstanceOf(InvalidCredentialsException.class);
+    }
+
+    @Test
+    void aWrongPasswordDoesNotRevealTheAccountStatus() {
+        setStatus(AccountStatus.SUSPENDED);
+
+        fail(1);
+    }
+
+    @Test
+    void anAttemptOverTheIpLimitIsRecordedButNeitherReachesTheProviderNorCounts() {
+        identity.failNextCallWith(new ExternalServiceException("must not be called"));
+        service = serviceWith(identity, ip -> {
+            throw new TooManyAttemptsException();
+        });
+
+        assertThatThrownBy(() -> login(WRONG)).isInstanceOf(TooManyAttemptsException.class);
+
+        assertThat(account().getFailedAttempts()).isZero();
+        assertThat(recorded(false)).isEqualTo(1);
+        assertThat(audited("LOGIN", "FAILURE")).isEqualTo(1);
+    }
+
+    @Test
+    void theRememberMeChoiceIsStoredWithTheAttempt() {
+        service.login(new LoginRequest(email, PASSWORD, true), IP, AGENT);
+
+        assertThat(jdbc.queryForObject("select remember_me from login_attempts where account_id = ?",
+            Boolean.class, accountId)).isTrue();
     }
 
     @Test

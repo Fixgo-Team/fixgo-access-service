@@ -56,6 +56,24 @@ class OpenApiContractTest {
     }
 
     @Test
+    void loginOperationIsDocumentedPublicAndListsItsErrors() throws Exception {
+        String json = mvc.perform(get("/v3/api-docs")).andReturn().getResponse().getContentAsString();
+        JsonNode doc = JsonMapper.builder().build().readTree(json);
+        JsonNode op = doc.path("paths").path("/auth/login").path("post");
+
+        assertThat(op.path("summary").asString()).isNotBlank();
+        List<String> codes = new ArrayList<>();
+        op.path("responses").propertyNames().forEach(codes::add);
+        assertThat(codes).contains("200", "400", "401", "403", "429", "503");
+        assertThat(op.path("security").isArray()).isTrue();
+        assertThat(op.path("security").size()).isZero();
+        assertThat(op.path("requestBody").path("content").path("application/json").path("schema").path("$ref")
+            .asString()).endsWith("/LoginRequest");
+        assertThat(doc.path("components").path("schemas").path("LoginRequest").path("properties").path("password")
+            .path("writeOnly").asBoolean()).isTrue();
+    }
+
+    @Test
     void passwordIsWriteOnlyInTheContract() throws Exception {
         String json = mvc.perform(get("/v3/api-docs")).andReturn().getResponse().getContentAsString();
         JsonNode schema = JsonMapper.builder().build().readTree(json).path("components").path("schemas")

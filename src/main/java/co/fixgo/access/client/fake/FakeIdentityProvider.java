@@ -5,6 +5,7 @@ import co.fixgo.access.client.IdentityProvider;
 import co.fixgo.access.exception.ConflictException;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import co.fixgo.access.config.ConditionalOnIntegration;
@@ -17,6 +18,7 @@ public class FakeIdentityProvider implements IdentityProvider, CredentialVerifie
 
     private final Map<String, String> emailByUid = new ConcurrentHashMap<>();
     private final Map<String, String> passwordByUid = new ConcurrentHashMap<>();
+    private final Set<String> verifiedUids = ConcurrentHashMap.newKeySet();
     private final AtomicLong sequence = new AtomicLong();
     private final FailureInjection failure = new FailureInjection();
 
@@ -48,6 +50,7 @@ public class FakeIdentityProvider implements IdentityProvider, CredentialVerifie
         failure.throwIfArmed();
         emailByUid.remove(uid);
         passwordByUid.remove(uid);
+        verifiedUids.remove(uid);
     }
 
     @Override
@@ -58,7 +61,12 @@ public class FakeIdentityProvider implements IdentityProvider, CredentialVerifie
             .filter(user -> user.getValue().equals(normalized) && password.equals(passwordByUid.get(user.getKey())))
             .findFirst()
             .map(user -> new IdentitySession(user.getKey(), "fake-id-token-" + sequence.incrementAndGet(),
-                "fake-refresh-token-" + sequence.incrementAndGet(), 3600));
+                "fake-refresh-token-" + sequence.incrementAndGet(), 3600, verifiedUids.contains(user.getKey())));
+    }
+
+    /** Stands for the user following the verification link (RF1.1). */
+    public void markEmailVerified(String uid) {
+        verifiedUids.add(uid);
     }
 
     public boolean contains(String uid) {
