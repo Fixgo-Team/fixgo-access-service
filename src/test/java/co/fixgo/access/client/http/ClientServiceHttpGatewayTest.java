@@ -13,7 +13,9 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import co.fixgo.access.client.ClientProfileGateway.NewClientProfile;
 import co.fixgo.access.config.InternalKeyProperties;
 import co.fixgo.access.exception.ConflictException;
+import co.fixgo.access.client.ClientProfileGateway.DeleteResult;
 import co.fixgo.access.exception.ExternalServiceException;
+import co.fixgo.access.exception.ExternalServiceOutcomeUnknownException;
 import java.io.IOException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -65,6 +67,7 @@ class ClientServiceHttpGatewayTest {
             .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR).body("boom 3000000000"));
         assertThatThrownBy(() -> gateway.createProfile(PROFILE))
             .isInstanceOf(ExternalServiceException.class)
+            .isNotInstanceOf(ExternalServiceOutcomeUnknownException.class)
             .hasMessageNotContaining("3000000000");
 
         server.reset();
@@ -74,21 +77,23 @@ class ClientServiceHttpGatewayTest {
         server.reset();
         server.expect(requestTo("http://client-service/internal/clients"))
             .andRespond(withException(new IOException("connection reset")));
-        assertThatThrownBy(() -> gateway.createProfile(PROFILE)).isInstanceOf(ExternalServiceException.class);
+        assertThatThrownBy(() -> gateway.createProfile(PROFILE))
+            .as("no answer: the profile may still be created later")
+            .isInstanceOf(ExternalServiceOutcomeUnknownException.class);
     }
 
     @Test
-    void deletesTheProfileAndToleratesAnAlreadyMissingOne() {
+    void deletesTheProfileAndReportsAMissingOneApart() {
         server.expect(requestTo("http://client-service/internal/clients/7"))
             .andExpect(method(HttpMethod.DELETE))
             .andExpect(header(InternalKeyProperties.HEADER, KEY))
             .andRespond(withStatus(HttpStatus.NO_CONTENT));
-        gateway.deleteProfile(7L);
+        assertThat(gateway.deleteProfile(7L)).isEqualTo(DeleteResult.DELETED);
         server.verify();
 
         server.reset();
         server.expect(requestTo("http://client-service/internal/clients/7")).andRespond(withStatus(HttpStatus.NOT_FOUND));
-        gateway.deleteProfile(7L);
+        assertThat(gateway.deleteProfile(7L)).isEqualTo(DeleteResult.NOT_FOUND);
     }
 
     @Test

@@ -46,8 +46,9 @@ class FakesTest {
         assertThatThrownBy(() -> gateway.createProfile(new NewClientProfile(7L, "Otra", "3111111111")))
             .isInstanceOf(ConflictException.class);
 
-        gateway.deleteProfile(7L);
-        gateway.deleteProfile(7L); // idempotent
+        assertThat(gateway.deleteProfile(7L)).isEqualTo(co.fixgo.access.client.ClientProfileGateway.DeleteResult.DELETED);
+        assertThat(gateway.deleteProfile(7L)).as("idempotent")
+            .isEqualTo(co.fixgo.access.client.ClientProfileGateway.DeleteResult.NOT_FOUND);
         assertThat(gateway.size()).isZero();
 
         gateway.failNextCallWith(new ExternalServiceException("client-service timed out"));
