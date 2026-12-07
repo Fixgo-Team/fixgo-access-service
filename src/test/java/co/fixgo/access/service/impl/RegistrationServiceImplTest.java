@@ -94,7 +94,7 @@ class RegistrationServiceImplTest {
     /** Real cleaner over the given gateway: no waiting between retries, queue mocked. */
     private ProfileCleanup cleanerOf(ClientProfileGateway gateway) {
         return new ClientProfileCleaner(gateway, queue, new ProfileCleanupProperties(
-            List.of(Duration.ofSeconds(1), Duration.ofSeconds(2)), Duration.ofMinutes(10), 10,
+            List.of(Duration.ofSeconds(2)), Duration.ofMinutes(10), 10,
             Duration.ofMinutes(1), Duration.ofHours(1), Duration.ofMinutes(1), true), d -> { });
     }
 

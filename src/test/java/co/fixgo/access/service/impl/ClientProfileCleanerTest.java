@@ -26,7 +26,7 @@ class ClientProfileCleanerTest {
     private final ProfileCleanupQueue queue = mock(ProfileCleanupQueue.class);
     private final List<Duration> waits = new ArrayList<>();
     private final ProfileCleanupProperties properties = new ProfileCleanupProperties(
-        List.of(Duration.ofSeconds(1), Duration.ofSeconds(2)), Duration.ofMinutes(10), 10,
+        List.of(Duration.ofSeconds(2)), Duration.ofMinutes(10), 10,
         Duration.ofMinutes(1), Duration.ofHours(1), Duration.ofMinutes(1), true);
     private final ClientProfileCleaner cleaner = new ClientProfileCleaner(gateway, queue, properties, waits::add);
 
@@ -57,48 +57,49 @@ class ClientProfileCleanerTest {
     }
 
     @Test
-    void notFoundAfterAnUnknownCreationIsRetriedUntilTheLateProfileIsDeleted() {
-        when(gateway.deleteProfile(7L)).thenReturn(DeleteResult.NOT_FOUND, DeleteResult.NOT_FOUND,
-            DeleteResult.DELETED);
+    void notFoundAfterAnUnknownCreationIsRetriedOnceAndDeletesTheLateProfile() {
+        when(gateway.deleteProfile(7L)).thenReturn(DeleteResult.NOT_FOUND, DeleteResult.DELETED);
 
         cleaner.undo(7L, true);
 
-        verify(gateway, times(3)).deleteProfile(7L);
-        assertThat(waits).containsExactly(Duration.ofSeconds(1), Duration.ofSeconds(2));
+        verify(gateway, times(2)).deleteProfile(7L);
+        assertThat(waits).containsExactly(Duration.ofSeconds(2));
         verify(queue, never()).enqueue(anyLong());
     }
 
     @Test
-    void anUnknownCreationThatNeverShowsUpIsQueuedAfterTheLastAttempt() {
+    void anUnknownCreationThatDoesNotShowUpInTimeIsQueuedAfterTheRetry() {
         when(gateway.deleteProfile(7L)).thenReturn(DeleteResult.NOT_FOUND);
 
         assertThatThrownBy(() -> cleaner.undo(7L, true)).isInstanceOf(ExternalServiceException.class);
 
-        verify(gateway, times(3)).deleteProfile(7L);
+        verify(gateway, times(2)).deleteProfile(7L);
         verify(queue).enqueue(7L);
     }
 
     @Test
-    void aFailingDeleteIsRetriedOnlyWhenTheCreationOutcomeIsUnknown() {
-        when(gateway.deleteProfile(7L)).thenThrow(new ExternalServiceException("down"));
+    void aFailingDeleteIsQueuedAtOnceWithoutWaiting() {
+        when(gateway.deleteProfile(anyLong())).thenThrow(new ExternalServiceException("down"));
 
         assertThatThrownBy(() -> cleaner.undo(7L, false)).isInstanceOf(ExternalServiceException.class);
-        verify(gateway, times(1)).deleteProfile(7L);
-        verify(queue).enqueue(7L);
-
         assertThatThrownBy(() -> cleaner.undo(8L, true)).isInstanceOf(ExternalServiceException.class);
-        verify(gateway, times(3)).deleteProfile(8L);
+
+        verify(gateway, times(1)).deleteProfile(7L);
+        verify(gateway, times(1)).deleteProfile(8L);
+        assertThat(waits).isEmpty();
+        verify(queue).enqueue(7L);
         verify(queue).enqueue(8L);
     }
 
     @Test
-    void aFailureThenSuccessIsSettled() {
-        when(gateway.deleteProfile(7L)).thenThrow(new ExternalServiceException("down"))
-            .thenReturn(DeleteResult.DELETED);
+    void aRetryThatFailsIsQueued() {
+        when(gateway.deleteProfile(7L)).thenReturn(DeleteResult.NOT_FOUND)
+            .thenThrow(new ExternalServiceException("down"));
 
-        cleaner.undo(7L, true);
+        assertThatThrownBy(() -> cleaner.undo(7L, true)).isInstanceOf(ExternalServiceException.class);
 
-        verify(queue, never()).enqueue(anyLong());
+        verify(gateway, times(2)).deleteProfile(7L);
+        verify(queue).enqueue(7L);
     }
 
     @Test

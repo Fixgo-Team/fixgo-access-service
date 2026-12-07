@@ -166,8 +166,8 @@ class RegistrationComposeIT {
             Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
 
             assertThat(response.statusCode()).as(response.body()).isEqualTo(503);
-            // create (<= 2 s) + 3 delete attempts (<= 2 s each) + the 1 s and 2 s waits, at most
-            assertThat(elapsed).as("calls between services time out in 2 s (RNF-12)").isLessThan(Duration.ofSeconds(15));
+            // create (<= 2 s) + one delete (<= 2 s): a failing delete is not retried in the request
+            assertThat(elapsed).as("calls between services time out in 2 s (RNF-12)").isLessThan(Duration.ofSeconds(10));
             assertThat(accessCount("SELECT COUNT(*) FROM accounts WHERE email = ?", email)).isZero();
             assertThat(identityUsers()).isEqualTo(users);
             assertThat(accessCount("SELECT COUNT(*) FROM audit_log WHERE action = 'REGISTER' AND result = 'FAILURE'"))
@@ -243,10 +243,10 @@ class RegistrationComposeIT {
     }
 
     /**
-     * Regression of the orphan profile. client-service is slow to create the profile (3.5 s > the 2 s limit,
+     * Regression of the orphan profile. client-service is slow to create the profile (3 s > the 2 s limit,
      * RNF-12). auth-service gives up at 2 s and compensates: the first DELETE answers 404 because the creation
      * has not committed yet. Since the creation outcome is unknown, that 404 is not trusted and the delete is
-     * retried; once the late creation has committed it deletes the profile. Before the fix a profile with no
+     * retried once, 2 s later; once the late creation has committed it deletes the profile. Before the fix a profile with no
      * account stayed behind.
      */
     @Test
@@ -257,7 +257,7 @@ class RegistrationComposeIT {
         long profiles = clientCount("SELECT COUNT(*) FROM client_profiles");
         long createsBefore = clientCount("SELECT COUNT(*) FROM audit_log WHERE action = 'CLIENT_PROFILE_CREATE' AND result = 'SUCCESS'");
         int users = identityUsers();
-        assertThat(send(HttpRequest.newBuilder(uri(CLIENT_PORT, "/test-support/delay-next-create/3500"))
+        assertThat(send(HttpRequest.newBuilder(uri(CLIENT_PORT, "/test-support/delay-next-create/3000"))
             .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
 
         HttpResponse<String> response = register(email, "u" + id, id);
@@ -277,7 +277,7 @@ class RegistrationComposeIT {
     }
 
     /**
-     * The safety net. The creation is so slow (12 s) that the in-request retries (about 5 s) all see 404: the
+     * The safety net. The creation is so slow (12 s) that the delete and its retry (about 4 s) both see 404: the
      * account id is queued. The reconciliation (timings shortened in the compose file) keeps retrying, does not
      * trust the 404 inside the grace period, and deletes the profile once the late creation has committed.
      */

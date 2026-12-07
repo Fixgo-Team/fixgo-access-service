@@ -8,8 +8,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 /**
  * Cleanup of client profiles left behind by a failed registration. Defaults are the team's proposal, not SRS values.
  *
- * @param retryDelays    waits between the in-request delete attempts (so there are delays + 1 attempts); only used
- *                       when the creation outcome is unknown, so a late commit is caught
+ * @param retryDelays    waits before each in-request retry of a delete that answered 404; only used when the
+ *                       creation outcome is unknown, so a late commit is caught (default: one retry)
  * @param notFoundGrace  how long after the registration a 404 is still "unknown" for the reconciliation
  * @param maxAttempts    reconciliation attempts before an entry needs manual review
  * @param baseBackoff    first wait between reconciliation attempts (doubles each time)
@@ -19,7 +19,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  */
 @ConfigurationProperties(prefix = "fixgo.profile-cleanup")
 public record ProfileCleanupProperties(
-    @DefaultValue({"1s", "2s"}) List<Duration> retryDelays,
+    @DefaultValue("2s") List<Duration> retryDelays,
     @DefaultValue("10m") Duration notFoundGrace,
     @DefaultValue("10") int maxAttempts,
     @DefaultValue("1m") Duration baseBackoff,
