@@ -31,8 +31,11 @@ class GlobalExceptionHandlerTest {
     @RestController
     static class ThrowingController {
         record Body(@NotBlank String name) { }
+        record DocBody(co.fixgo.access.model.DocumentType documentType) { }
 
         @GetMapping("/t/notfound") void notFound() { throw new ResourceNotFoundException("Account not found"); }
+        @GetMapping("/t/rule") void rule() { throw new BusinessRuleException("You must be of legal age to register"); }
+        @PostMapping("/t/doc") void doc(@RequestBody DocBody body) { }
         @GetMapping("/t/conflict") void conflict() { throw new ConflictException("Email already registered"); }
         @GetMapping("/t/limit") void limit() { throw new TooManyRequestsException("Too many attempts"); }
         @GetMapping("/t/external") void external() { throw new ExternalServiceException("notification-service timed out"); }
@@ -100,6 +103,34 @@ class GlobalExceptionHandlerTest {
     @WithMockUser
     void unsupportedMethodKeepsItsStatusInOurFormat() throws Exception {
         mvc.perform(post("/t/notfound")).andExpect(status().isMethodNotAllowed())
+            .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+    }
+
+    @Test
+    @WithMockUser
+    void businessRuleViolationIs422() throws Exception {
+        mvc.perform(get("/t/rule")).andExpect(status().isUnprocessableEntity())
+            .andExpect(jsonPath("$.code").value("BUSINESS_RULE_VIOLATION"))
+            .andExpect(jsonPath("$.detail").value("You must be of legal age to register"));
+    }
+
+    @Test
+    @WithMockUser
+    void tarjetaDeIdentidadAndOtherUnknownDocumentTypesAreRejectedWithAClearMessage() throws Exception {
+        mvc.perform(post("/t/doc").contentType(MediaType.APPLICATION_JSON).content("{\"documentType\":\"TI\"}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+            .andExpect(jsonPath("$.errors[0].field").value("documentType"))
+            .andExpect(jsonPath("$.errors[0].message").value(org.hamcrest.Matchers.containsString("tarjeta de identidad")));
+        mvc.perform(post("/t/doc").contentType(MediaType.APPLICATION_JSON).content("{\"documentType\":\"CC\"}"))
+            .andExpect(status().isOk());
+    }
+
+    @Test
+    @WithMockUser
+    void otherUnreadableBodiesKeepTheGenericBadRequest() throws Exception {
+        mvc.perform(post("/t/doc").contentType(MediaType.APPLICATION_JSON).content("{not json"))
+            .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
     }
 

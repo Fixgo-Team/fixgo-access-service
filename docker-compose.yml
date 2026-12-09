@@ -34,6 +34,9 @@ services:
       DB_USERNAME: ${DB_USERNAME:?set DB_USERNAME in .env}
       DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
+      INTEGRATIONS_MODE: ${INTEGRATIONS_MODE:-fake}
+      CLIENT_SERVICE_URL: ${CLIENT_SERVICE_URL:-http://host.docker.internal:8086}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
     ports:
       - "8081:8081"
 
