@@ -31,8 +31,8 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Steps 1-6 of the registration: rules, uniqueness, user in the identity provider, the account in one short
- * local transaction. If a later step fails, the steps already done in this same
+ * Steps 1-6 of the registration: rules, uniqueness, user in the identity provider (with its role in the token),
+ * the account in one short local transaction. If a later step fails, the steps already done in this same
  * registration are undone through a {@link RegistrationCompensator}. Step 5 creates the client profile and
  * step 6 requests the verification email.
  */
@@ -104,6 +104,8 @@ public class RegistrationServiceImpl implements RegistrationService {
         undo.register("identity-user", () -> identityProvider.deleteUser(firebaseUid));
         Long accountId = null;
         try {
+            // Step 3b: the role in the token (RNF-16). A failure deletes the user, as any later step does.
+            identityProvider.assignRole(firebaseUid, CLIENT_ROLE);
             Account saved = saveAccount(request, email, username, documentNumber, firebaseUid);
             accountId = saved.getId();
             registerAccountUndo(undo, accountId);

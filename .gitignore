@@ -7,3 +7,7 @@ target/
 .classpath
 .project
 .settings/
+
+# Firebase credentials
+*service-account*.json
+*firebase-adminsdk*.json

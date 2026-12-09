@@ -25,6 +25,9 @@
         <!-- service and policy are still empty. Set to false once they have code (see CLAUDE.md). -->
         <jacoco.skip.layer.check>true</jacoco.skip.layer.check>
         <springdoc.version>3.2.1</springdoc.version>
+        <firebase-admin.version>9.12.0</firebase-admin.version>
+        <!-- Filled by the JaCoCo agent; empty by default so that surefire can append to it. -->
+        <argLine></argLine>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>
 
@@ -72,6 +75,12 @@
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
             <version>${springdoc.version}</version>
         </dependency>
+        <!-- Firebase Authentication from the backend (user management, claims). Its Firestore and Storage dependencies stay: AbstractFirebaseAuth needs gax. -->
+        <dependency>
+            <groupId>com.google.firebase</groupId>
+            <artifactId>firebase-admin</artifactId>
+            <version>${firebase-admin.version}</version>
+        </dependency>
         <dependency>
             <groupId>com.mysql</groupId>
             <artifactId>mysql-connector-j</artifactId>
@@ -112,6 +121,15 @@
                             <artifactId>lombok</artifactId>
                         </path>
                     </annotationProcessorPaths>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <!-- Mockito (Byte Buddy) needs this to mock the final FirebaseAuth class on a JDK newer than 21,
+                         such as the 25 used on the development machines. The Docker image builds with 21. -->
+                    <argLine>@{argLine} -Dnet.bytebuddy.experimental=true</argLine>
                 </configuration>
             </plugin>
             <plugin>

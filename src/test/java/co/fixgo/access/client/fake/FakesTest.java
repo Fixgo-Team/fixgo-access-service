@@ -110,4 +110,23 @@ class FakesTest {
         assertThat(new VerificationEmail("ana@example.com", "https://example.test/verify?code=abc").toString())
             .doesNotContain("code=abc");
     }
+
+    @Test
+    void theRoleIsKeptPerUserAndForgottenWhenTheUserIsDeleted() {
+        FakeIdentityProvider idp = new FakeIdentityProvider();
+        String uid = idp.createUser("ana@example.com", "claveSegura1");
+
+        idp.assignRole(uid, "CLIENT");
+        idp.assignRole(uid, "CLIENT"); // idempotent
+        assertThat(idp.roleOf(uid)).isEqualTo("CLIENT");
+        assertThat(idp.assignedRoles()).containsExactly("CLIENT");
+
+        idp.assignRole("unknown", "ADMIN");
+        assertThat(idp.roleOf("unknown")).isNull();
+        assertThatThrownBy(() -> idp.assignRole(uid, "OWNER")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> idp.assignRole(uid, null)).isInstanceOf(IllegalArgumentException.class);
+
+        idp.deleteUser(uid);
+        assertThat(idp.roleOf(uid)).isNull();
+    }
 }

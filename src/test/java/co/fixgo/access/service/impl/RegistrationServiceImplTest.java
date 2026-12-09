@@ -492,4 +492,29 @@ class RegistrationServiceImplTest {
         assertThat(clientProfiles.size()).isZero();
         assertThat(identity.size()).isZero();
     }
+
+    @Test
+    void theRegisteredUserGetsTheClientRoleInTheToken() {
+        service.register(request("a@example.com", "anap", "1000000000"), null);
+
+        assertThat(identity.assignedRoles()).containsExactly("CLIENT");
+    }
+
+    @Test
+    void ifTheRoleCannotBeAssignedEverythingIsUndone() {
+        IdentityProvider idp = org.mockito.Mockito.mock(IdentityProvider.class);
+        when(idp.createUser(anyString(), anyString())).thenReturn("uid-1");
+        org.mockito.Mockito.doThrow(new ExternalServiceException("firebase down")).when(idp)
+            .assignRole("uid-1", "CLIENT");
+        RegistrationServiceImpl s = new RegistrationServiceImpl(new RegistrationPolicy(CLOCK, "1.0"), accounts,
+            roles, audit, idp, clientProfiles, cleaner, emails, CLOCK, transactionManager);
+
+        assertThatThrownBy(() -> s.register(request("a@example.com", "anap", "1000000000"), null))
+            .isInstanceOf(ExternalServiceException.class);
+
+        verify(idp).deleteUser("uid-1");
+        verify(accounts, org.mockito.Mockito.never()).saveAndFlush(any(Account.class));
+        assertThat(emails.sent()).isEmpty();
+        assertThat(clientProfiles.size()).isZero();
+    }
 }
