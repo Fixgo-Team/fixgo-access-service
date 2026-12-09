@@ -34,7 +34,7 @@ class FirebaseIdentityProviderTest {
     @BeforeEach
     void setUp() {
         auth = mock(FirebaseAuth.class);
-        provider = new FirebaseIdentityProvider(auth, new FirebaseProperties("demo", null, null));
+        provider = new FirebaseIdentityProvider(auth, new FirebaseProperties("demo", null, null, null, null));
     }
 
     private static FirebaseAuthException failure(AuthErrorCode code) {
@@ -81,7 +81,7 @@ class FirebaseIdentityProviderTest {
     @Test
     @SuppressWarnings("unchecked")
     void theVerificationLinkSendsTheUserBackToTheConfiguredUrl() throws Exception {
-        provider = new FirebaseIdentityProvider(auth, new FirebaseProperties("demo", null, "https://app.example/ok"));
+        provider = new FirebaseIdentityProvider(auth, new FirebaseProperties("demo", null, "https://app.example/ok", null, null));
         when(auth.generateEmailVerificationLink(anyString(), any(ActionCodeSettings.class)))
             .thenReturn("https://link/2");
 

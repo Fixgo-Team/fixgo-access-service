@@ -10,9 +10,13 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param projectId Firebase project
  * @param credentialsFile path to the service-account JSON; blank means Application Default Credentials
  * @param verificationContinueUrl where the verification link sends the user back to; blank means the project default
+ * @param webApiKey web API key of the project, needed by the login REST call (it is a credential: environment only)
+ * @param authEmulatorHost host:port of the Firebase Authentication emulator (development and tests); blank for the
+ *     real service
  */
 @ConfigurationProperties(prefix = "fixgo.firebase")
-public record FirebaseProperties(String projectId, String credentialsFile, String verificationContinueUrl) {
+public record FirebaseProperties(String projectId, String credentialsFile, String verificationContinueUrl,
+                                 String webApiKey, String authEmulatorHost) {
 
     /** @throws IllegalStateException if the project is not configured (fail fast when the real adapter is used) */
     public String requireProjectId() {
@@ -20,6 +24,22 @@ public record FirebaseProperties(String projectId, String credentialsFile, Strin
             throw new IllegalStateException("FIREBASE_PROJECT_ID is not set");
         }
         return projectId;
+    }
+
+    /** @throws IllegalStateException if the key is not configured (fail fast when the real login is used) */
+    public String requireWebApiKey() {
+        if (webApiKey == null || webApiKey.isBlank()) {
+            throw new IllegalStateException("FIREBASE_WEB_API_KEY is not set");
+        }
+        return webApiKey;
+    }
+
+    /** Identity Toolkit REST endpoint: the emulator when one is configured, the real service otherwise. */
+    public String identityToolkitBaseUrl() {
+        if (authEmulatorHost == null || authEmulatorHost.isBlank()) {
+            return "https://identitytoolkit.googleapis.com";
+        }
+        return "http://" + authEmulatorHost + "/identitytoolkit.googleapis.com";
     }
 
     public boolean hasCredentialsFile() {
@@ -32,6 +52,6 @@ public record FirebaseProperties(String projectId, String credentialsFile, Strin
 
     @Override
     public String toString() {
-        return "FirebaseProperties[projectId=" + projectId + ", credentialsFile=***, verificationContinueUrl=***]";
+        return "FirebaseProperties[projectId=" + projectId + ", credentialsFile=***, verificationContinueUrl=***, webApiKey=***]";
     }
 }

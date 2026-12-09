@@ -60,6 +60,10 @@ fixgo:
     credentials-file: ${FIREBASE_CREDENTIALS_FILE:}
     # Where the email verification link sends the user back to (RF1.1). Blank: the project default.
     verification-continue-url: ${FIREBASE_VERIFICATION_CONTINUE_URL:}
+    # Web API key of the project, used by the login call. Environment only: it is a credential.
+    web-api-key: ${FIREBASE_WEB_API_KEY:}
+    # host:port of the Authentication emulator (development and tests). The Admin SDK reads the same variable.
+    auth-emulator-host: ${FIREBASE_AUTH_EMULATOR_HOST:}
   client-service:
     base-url: ${CLIENT_SERVICE_URL:http://localhost:8086}
   internal:

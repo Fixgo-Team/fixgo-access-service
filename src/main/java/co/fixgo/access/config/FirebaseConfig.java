@@ -1,5 +1,7 @@
 package co.fixgo.access.config;
 
+import co.fixgo.access.client.CredentialVerifier;
+import co.fixgo.access.client.firebase.FirebaseCredentialVerifier;
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.firebase.FirebaseApp;
 import com.google.firebase.FirebaseOptions;
@@ -8,8 +10,11 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.net.http.HttpClient;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.web.client.RestClient;
 
 /**
  * Firebase Admin SDK, used when the identity integration is in real mode. The connect and read timeouts come from
@@ -36,6 +41,20 @@ public class FirebaseConfig {
     @Bean
     FirebaseAuth firebaseAuth(FirebaseApp app) {
         return FirebaseAuth.getInstance(app);
+    }
+
+    /** Login through the Identity Toolkit REST API (RF1.2). Needs the web API key; same timeouts as the SDK. */
+    @Bean
+    CredentialVerifier credentialVerifier(FirebaseProperties properties, ExternalCallProperties timeouts) {
+        return new FirebaseCredentialVerifier(identityToolkitClient(properties, timeouts),
+            properties.requireWebApiKey());
+    }
+
+    public static RestClient identityToolkitClient(FirebaseProperties properties, ExternalCallProperties timeouts) {
+        HttpClient httpClient = HttpClient.newBuilder().connectTimeout(timeouts.connectTimeout()).build();
+        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);
+        factory.setReadTimeout(timeouts.readTimeout());
+        return RestClient.builder().baseUrl(properties.identityToolkitBaseUrl()).requestFactory(factory).build();
     }
 
     /** The service-account file when one is configured, otherwise Application Default Credentials. */
