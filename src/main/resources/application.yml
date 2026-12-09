@@ -36,3 +36,41 @@ springdoc:
   swagger-ui:
     enabled: ${SWAGGER_ENABLED:false}
     path: /swagger-ui.html
+
+fixgo:
+  integrations:
+    # "fake" uses in-memory Firebase, client-service and notification-service (development only).
+    # Anything else expects the real adapters, of which only client-service exists today.
+    mode: ${INTEGRATIONS_MODE:real}
+    # Per-integration override (fake | real); blank means "use mode". Lets one service mix real and fake
+    # neighbours, for example the Docker Compose integration test (real client-service, fake the rest).
+    identity: ${INTEGRATIONS_IDENTITY:}
+    client-service: ${INTEGRATIONS_CLIENT_SERVICE:}
+    notification: ${INTEGRATIONS_NOTIFICATION:}
+  http:
+    # true only behind the API Gateway: the audited IP then comes from X-Forwarded-For.
+    trust-forwarded-for: ${TRUST_FORWARDED_FOR:false}
+  external:
+    connect-timeout: ${EXTERNAL_CONNECT_TIMEOUT:2s}
+    read-timeout: ${EXTERNAL_READ_TIMEOUT:2s}
+  client-service:
+    base-url: ${CLIENT_SERVICE_URL:http://localhost:8086}
+  internal:
+    # Shared key for /internal/** calls between services. Environment only, never in the repository.
+    key: ${INTERNAL_API_KEY:}
+  account-lock:
+    # Re-enables in the identity provider the users whose lock is over, and retries pending disables (RNF-18).
+    # The interval is a team proposal, not an SRS value: a lock can last up to 15 minutes plus this.
+    sync-interval: ${ACCOUNT_LOCK_SYNC_INTERVAL:30s}
+    enabled: ${ACCOUNT_LOCK_SYNC_ENABLED:true}
+  profile-cleanup:
+    # Client profile left behind by a failed registration (team proposal, not SRS values).
+    # In-request retry of a delete that answered 404, only when the creation got no answer: wait before it.
+    retry-delays: ${PROFILE_CLEANUP_RETRY_DELAYS:2s}
+    # A 404 settles a reconciliation entry only this long after the failed registration (a late create may commit).
+    not-found-grace: ${PROFILE_CLEANUP_NOT_FOUND_GRACE:10m}
+    max-attempts: ${PROFILE_CLEANUP_MAX_ATTEMPTS:10}
+    base-backoff: ${PROFILE_CLEANUP_BASE_BACKOFF:1m}
+    max-backoff: ${PROFILE_CLEANUP_MAX_BACKOFF:1h}
+    interval: ${PROFILE_CLEANUP_INTERVAL:1m}
+    enabled: ${PROFILE_CLEANUP_ENABLED:true}

@@ -9,6 +9,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import tools.jackson.databind.exc.InvalidFormatException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -25,6 +27,12 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    @ExceptionHandler(FieldValidationException.class)
+    ResponseEntity<ProblemDetail> handleFieldValidation(FieldValidationException ex, HttpServletRequest request) {
+        return validation(List.of(new ProblemDetails.FieldError(ex.getField(), ex.getMessage())),
+            request.getRequestURI());
+    }
 
     @ExceptionHandler(BusinessException.class)
     ResponseEntity<ProblemDetail> handleBusiness(BusinessException ex, HttpServletRequest request) {
@@ -84,6 +92,19 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                     r.getMethodParameter().getParameterName(), e.getDefaultMessage())))
             .toList();
         return ResponseEntity.badRequest().body(validationBody(errors, path(request)));
+    }
+
+    /** RN-10: a document type outside CC, CE and PASSPORT (for example tarjeta de identidad) gets a clear message. */
+    @Override
+    protected ResponseEntity<Object> handleHttpMessageNotReadable(HttpMessageNotReadableException ex,
+            HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        if (ex.getCause() instanceof InvalidFormatException ife && ife.getPath().stream()
+                .anyMatch(ref -> "documentType".equals(ref.getPropertyName()))) {
+            List<ProblemDetails.FieldError> errors = List.of(new ProblemDetails.FieldError("documentType",
+                "document type not accepted: use CC, CE or PASSPORT (tarjeta de identidad is not accepted)"));
+            return ResponseEntity.badRequest().body(validationBody(errors, path(request)));
+        }
+        return handleExceptionInternal(ex, null, headers, status, request);
     }
 
     /** Fallback for every other Spring MVC error (unreadable JSON, wrong method, ...): keep status, use our format. */

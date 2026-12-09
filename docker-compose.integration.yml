@@ -1,0 +1,107 @@
+# Integration test stack (used by RegistrationComposeIT, never for development).
+# auth-service and client-service run for real, each with its own MySQL; Firebase and notification-service
+# stay in fake mode. Host ports differ from the development stack so both can run together.
+# Every secret comes from the environment (the test generates them at run time): nothing is stored here.
+# client-service is built from the sibling repository; override its path with CLIENT_SERVICE_CONTEXT.
+services:
+  access-mysql:
+    image: mysql:8
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --log-bin-trust-function-creators=1
+    environment:
+      MYSQL_ROOT_PASSWORD: ${IT_DB_ROOT_PASSWORD:?set IT_DB_ROOT_PASSWORD}
+      MYSQL_DATABASE: fixgo_access
+      MYSQL_USER: ${IT_DB_USERNAME:?set IT_DB_USERNAME}
+      MYSQL_PASSWORD: ${IT_DB_PASSWORD:?set IT_DB_PASSWORD}
+    ports:
+      - "${IT_ACCESS_DB_PORT:-13306}:3306"
+    healthcheck:
+      # TCP on purpose: the temporary server of the first initialization only listens on the socket.
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  client-mysql:
+    image: mysql:8
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --log-bin-trust-function-creators=1
+    environment:
+      MYSQL_ROOT_PASSWORD: ${IT_DB_ROOT_PASSWORD:?set IT_DB_ROOT_PASSWORD}
+      MYSQL_DATABASE: fixgo_client
+      MYSQL_USER: ${IT_DB_USERNAME:?set IT_DB_USERNAME}
+      MYSQL_PASSWORD: ${IT_DB_PASSWORD:?set IT_DB_PASSWORD}
+    ports:
+      - "${IT_CLIENT_DB_PORT:-13307}:3306"
+    healthcheck:
+      # TCP on purpose: the temporary server of the first initialization only listens on the socket.
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  client-service:
+    build: ${CLIENT_SERVICE_CONTEXT:-../../fixgo-client-service/fixgo-client-service}
+    image: fixgo-client-service:it
+    depends_on:
+      client-mysql:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 8086
+      # Only here: adds /test-support/delay-next-create and request logging. The normal image never has it.
+      SPRING_PROFILES_ACTIVE: integration
+      DB_URL: jdbc:mysql://client-mysql:3306/fixgo_client?useUnicode=true&characterEncoding=utf8&connectionTimeZone=UTC
+      DB_USERNAME: ${IT_DB_USERNAME:?set IT_DB_USERNAME}
+      DB_PASSWORD: ${IT_DB_PASSWORD:?set IT_DB_PASSWORD}
+      DATA_ENCRYPTION_KEY: ${IT_DATA_ENCRYPTION_KEY:?set IT_DATA_ENCRYPTION_KEY}
+      INTERNAL_API_KEY: ${IT_INTERNAL_API_KEY:?set IT_INTERNAL_API_KEY}
+      SWAGGER_ENABLED: "false"
+    ports:
+      - "${IT_CLIENT_PORT:-18086}:8086"
+
+  # The same client-service image WITHOUT the integration profile, started only on request by the test that
+  # proves /test-support is not reachable in the normal image. Shares the client database; never receives traffic.
+  client-service-normal:
+    image: fixgo-client-service:it
+    profiles: ["normal-image"]
+    depends_on:
+      client-mysql:
+        condition: service_healthy
+      client-service:
+        condition: service_started
+    environment:
+      SERVER_PORT: 8086
+      DB_URL: jdbc:mysql://client-mysql:3306/fixgo_client?useUnicode=true&characterEncoding=utf8&connectionTimeZone=UTC
+      DB_USERNAME: ${IT_DB_USERNAME:?set IT_DB_USERNAME}
+      DB_PASSWORD: ${IT_DB_PASSWORD:?set IT_DB_PASSWORD}
+      DATA_ENCRYPTION_KEY: ${IT_DATA_ENCRYPTION_KEY:?set IT_DATA_ENCRYPTION_KEY}
+      INTERNAL_API_KEY: ${IT_INTERNAL_API_KEY:?set IT_INTERNAL_API_KEY}
+      SWAGGER_ENABLED: "false"
+    ports:
+      - "${IT_CLIENT_NORMAL_PORT:-18087}:8086"
+
+  access-service:
+    build: .
+    image: fixgo-access-service:it
+    depends_on:
+      access-mysql:
+        condition: service_healthy
+      client-service:
+        condition: service_started
+    environment:
+      SERVER_PORT: 8081
+      SPRING_PROFILES_ACTIVE: integration
+      DB_URL: jdbc:mysql://access-mysql:3306/fixgo_access?useUnicode=true&characterEncoding=utf8&connectionTimeZone=UTC
+      DB_USERNAME: ${IT_DB_USERNAME:?set IT_DB_USERNAME}
+      DB_PASSWORD: ${IT_DB_PASSWORD:?set IT_DB_PASSWORD}
+      SWAGGER_ENABLED: "false"
+      INTEGRATIONS_MODE: fake
+      INTEGRATIONS_CLIENT_SERVICE: real
+      CLIENT_SERVICE_URL: http://client-service:8086
+      # Short reconciliation timings so the test can watch it settle (production defaults are minutes).
+      PROFILE_CLEANUP_INTERVAL: 5s
+      PROFILE_CLEANUP_BASE_BACKOFF: 5s
+      PROFILE_CLEANUP_MAX_BACKOFF: 30s
+      PROFILE_CLEANUP_NOT_FOUND_GRACE: 20s
+      # Normally the same key as client-service; the wrong-key scenario overrides it.
+      INTERNAL_API_KEY: ${IT_ACCESS_INTERNAL_API_KEY:-${IT_INTERNAL_API_KEY:?set IT_INTERNAL_API_KEY}}
+    ports:
+      - "${IT_ACCESS_PORT:-18081}:8081"

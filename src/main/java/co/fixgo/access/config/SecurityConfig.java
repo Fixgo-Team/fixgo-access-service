@@ -10,6 +10,7 @@ import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -19,7 +20,7 @@ import org.springframework.security.web.SecurityFilterChain;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Minimal baseline: stateless, only the health endpoint is public, errors use the standard format.
+ * Minimal baseline: stateless, only the health endpoint, the registration and the login are public, errors use the standard format.
  * Token validation and role rules arrive with RNF-15 / RNF-16.
  */
 @Configuration
@@ -35,6 +36,7 @@ public class SecurityConfig {
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(a -> {
                 a.requestMatchers("/actuator/health/**").permitAll();
+                a.requestMatchers(HttpMethod.POST, "/auth/register", "/auth/login").permitAll();
                 if (docsEnabled) {
                     a.requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll();
                 }

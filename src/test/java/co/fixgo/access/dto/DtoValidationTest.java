@@ -69,4 +69,56 @@ class DtoValidationTest {
         String resp = new LoginResponse("ACCESS-TOKEN", "REFRESH-TOKEN", 3600, null).toString();
         assertThat(resp).doesNotContain("ACCESS-TOKEN").doesNotContain("REFRESH-TOKEN");
     }
+
+    // ---- text fields are stripped before validation ----
+
+    private RegisterRequest spaced(String name, String phone, String email, String username, String password,
+                                   String document, String policy) {
+        return new RegisterRequest(name, phone, email, username, password, DocumentType.CC, document,
+            LocalDate.of(1990, 1, 1), true, policy);
+    }
+
+    @Test
+    void textFieldsAreStrippedBeforeValidation() {
+        RegisterRequest r = spaced("  Ana Perez ", " 3001234567 ", "  ana@x.co ", "  anap ", "abcdef12",
+            " 123456 ", " 1.0 ");
+
+        assertThat(r.fullName()).isEqualTo("Ana Perez");
+        assertThat(r.phone()).isEqualTo("3001234567");
+        assertThat(r.email()).isEqualTo("ana@x.co");
+        assertThat(r.username()).isEqualTo("anap");
+        assertThat(r.documentNumber()).isEqualTo("123456");
+        assertThat(r.policyVersion()).isEqualTo("1.0");
+        assertThat(validator.validate(r)).isEmpty();
+    }
+
+    @Test
+    void sizeIsMeasuredAfterStripping() {
+        RegisterRequest r = spaced("Ana", "3001234567", "ana@x.co", "  ab  ", "abcdef12", "123456", "1.0");
+
+        assertThat(invalidFields(r)).containsExactly("username");
+    }
+
+    @Test
+    void blankTextIsStillRejectedAfterStripping() {
+        RegisterRequest r = spaced("   ", "   ", "ana@x.co", "anap", "abcdef12", "   ", "1.0");
+
+        assertThat(invalidFields(r)).containsExactlyInAnyOrder("fullName", "phone", "documentNumber");
+    }
+
+    @Test
+    void thePasswordIsNeverStripped() {
+        RegisterRequest r = spaced("Ana", "3001234567", "ana@x.co", "anap", "  abc 12345  ", "123456", "1.0");
+
+        assertThat(r.password()).isEqualTo("  abc 12345  ");
+        assertThat(validator.validate(r)).isEmpty();
+    }
+
+    @Test
+    void nullFieldsStayNullAndAreReportedByValidation() {
+        RegisterRequest r = new RegisterRequest(null, null, null, null, null, null, null, null, false, null);
+
+        assertThat(invalidFields(r)).contains("fullName", "phone", "email", "username", "password",
+            "documentType", "documentNumber", "birthDate", "policyVersion");
+    }
 }

@@ -16,7 +16,8 @@ services:
     volumes:
       - access-mysql-data:/var/lib/mysql
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$$MYSQL_ROOT_PASSWORD"]
+      # TCP on purpose: the temporary server of the first initialization only listens on the socket.
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -34,6 +35,9 @@ services:
       DB_USERNAME: ${DB_USERNAME:?set DB_USERNAME in .env}
       DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
+      INTEGRATIONS_MODE: ${INTEGRATIONS_MODE:-fake}
+      CLIENT_SERVICE_URL: ${CLIENT_SERVICE_URL:-http://host.docker.internal:8086}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
     ports:
       - "8081:8081"
 

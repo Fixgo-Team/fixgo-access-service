@@ -38,15 +38,20 @@ public class LoginAttempt {
     @Column(nullable = false, updatable = false)
     private boolean success;
 
+    @Column(name = "remember_me", nullable = false, updatable = false)
+    private boolean rememberMe;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
-    public LoginAttempt(Long accountId, String email, String ip, String userAgent, boolean success) {
+    public LoginAttempt(Long accountId, String email, String ip, String userAgent, boolean success,
+                        boolean rememberMe) {
         this.accountId = accountId;
         this.email = email;
         this.ip = ip;
         this.userAgent = userAgent;
         this.success = success;
+        this.rememberMe = rememberMe;
     }
 
     @PrePersist

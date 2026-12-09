@@ -37,6 +37,51 @@ class OpenApiContractTest {
             .andExpect(jsonPath("$.components.schemas.ErrorResponse.properties.code").exists());
     }
 
+    @Test
+    void registerOperationIsDocumentedPublicAndListsItsErrors() throws Exception {
+        String json = mvc.perform(get("/v3/api-docs")).andReturn().getResponse().getContentAsString();
+        JsonNode op = JsonMapper.builder().build().readTree(json).path("paths").path("/auth/register").path("post");
+
+        assertThat(op.isMissingNode()).isFalse();
+        assertThat(op.path("summary").asString()).isNotBlank();
+        List<String> codes = new ArrayList<>();
+        op.path("responses").propertyNames().forEach(codes::add);
+        assertThat(codes).contains("201", "400", "409", "422", "503");
+        // Public: the operation overrides the global bearer requirement with an empty list.
+        assertThat(op.path("security").isArray()).isTrue();
+        assertThat(op.path("security").size()).isZero();
+        assertThat(op.path("requestBody").path("content").path("application/json").path("schema").path("$ref")
+            .asString()).endsWith("/RegisterRequest");
+        assertThat(op.path("responses").path("400").path("content").has("application/problem+json")).isTrue();
+    }
+
+    @Test
+    void loginOperationIsDocumentedPublicAndListsItsErrors() throws Exception {
+        String json = mvc.perform(get("/v3/api-docs")).andReturn().getResponse().getContentAsString();
+        JsonNode doc = JsonMapper.builder().build().readTree(json);
+        JsonNode op = doc.path("paths").path("/auth/login").path("post");
+
+        assertThat(op.path("summary").asString()).isNotBlank();
+        List<String> codes = new ArrayList<>();
+        op.path("responses").propertyNames().forEach(codes::add);
+        assertThat(codes).contains("200", "400", "401", "403", "429", "503");
+        assertThat(op.path("security").isArray()).isTrue();
+        assertThat(op.path("security").size()).isZero();
+        assertThat(op.path("requestBody").path("content").path("application/json").path("schema").path("$ref")
+            .asString()).endsWith("/LoginRequest");
+        assertThat(doc.path("components").path("schemas").path("LoginRequest").path("properties").path("password")
+            .path("writeOnly").asBoolean()).isTrue();
+    }
+
+    @Test
+    void passwordIsWriteOnlyInTheContract() throws Exception {
+        String json = mvc.perform(get("/v3/api-docs")).andReturn().getResponse().getContentAsString();
+        JsonNode schema = JsonMapper.builder().build().readTree(json).path("components").path("schemas")
+            .path("RegisterRequest");
+
+        assertThat(schema.path("properties").path("password").path("writeOnly").asBoolean()).isTrue();
+    }
+
     /**
      * Structural check of the OpenAPI 3 document (no 3.x-compatible validator library exists for
      * swagger-core 3): required top-level fields and every $ref resolves inside the document.

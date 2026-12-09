@@ -1,0 +1,105 @@
+package co.fixgo.access.client.fake;
+
+import co.fixgo.access.client.CredentialVerifier;
+import co.fixgo.access.client.IdentityProvider;
+import co.fixgo.access.client.IdentityUserLock;
+import co.fixgo.access.exception.ConflictException;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import co.fixgo.access.config.ConditionalOnIntegration;
+import org.springframework.stereotype.Component;
+
+/** In-memory identity provider for development and tests. Active only when the identity integration is in fake mode. */
+@Component
+@ConditionalOnIntegration(port = "identity", mode = "fake")
+public class FakeIdentityProvider implements IdentityProvider, CredentialVerifier, IdentityUserLock {
+
+    private final Map<String, String> emailByUid = new ConcurrentHashMap<>();
+    private final Map<String, String> passwordByUid = new ConcurrentHashMap<>();
+    private final Set<String> verifiedUids = ConcurrentHashMap.newKeySet();
+    private final Set<String> disabledUids = ConcurrentHashMap.newKeySet();
+    private final AtomicLong sequence = new AtomicLong();
+    private final FailureInjection failure = new FailureInjection();
+
+    @Override
+    public String createUser(String email, String password) {
+        failure.throwIfArmed();
+        String normalized = email.toLowerCase();
+        synchronized (emailByUid) {
+            if (emailByUid.containsValue(normalized)) {
+                throw new ConflictException("Email already registered");
+            }
+            // Random, not a counter: the fake lives in memory, and a restarted instance must not reuse the UIDs
+            // already stored in the accounts table (UNIQUE firebase_uid), as real Firebase never does.
+            String uid = "fake-uid-" + java.util.UUID.randomUUID();
+            emailByUid.put(uid, normalized);
+            passwordByUid.put(uid, password);
+            return uid;
+        }
+    }
+
+    @Override
+    public String verificationLink(String email) {
+        failure.throwIfArmed();
+        return "https://fake-identity.local/verify?token=" + sequence.incrementAndGet();
+    }
+
+    @Override
+    public void deleteUser(String uid) {
+        failure.throwIfArmed();
+        emailByUid.remove(uid);
+        passwordByUid.remove(uid);
+        verifiedUids.remove(uid);
+        disabledUids.remove(uid);
+    }
+
+    @Override
+    public void disableUser(String uid) {
+        failure.throwIfArmed();
+        if (emailByUid.containsKey(uid)) {
+            disabledUids.add(uid);
+        }
+    }
+
+    @Override
+    public void enableUser(String uid) {
+        failure.throwIfArmed();
+        disabledUids.remove(uid);
+    }
+
+    @Override
+    public Optional<IdentitySession> verify(String email, String password) {
+        failure.throwIfArmed();
+        String normalized = email.toLowerCase();
+        return emailByUid.entrySet().stream()
+            .filter(user -> user.getValue().equals(normalized) && password.equals(passwordByUid.get(user.getKey())))
+            .filter(user -> !disabledUids.contains(user.getKey()))
+            .findFirst()
+            .map(user -> new IdentitySession(user.getKey(), "fake-id-token-" + sequence.incrementAndGet(),
+                "fake-refresh-token-" + sequence.incrementAndGet(), 3600, verifiedUids.contains(user.getKey())));
+    }
+
+    /** Stands for the user following the verification link (RF1.1). */
+    public void markEmailVerified(String uid) {
+        verifiedUids.add(uid);
+    }
+
+    public boolean isDisabled(String uid) {
+        return disabledUids.contains(uid);
+    }
+
+    public boolean contains(String uid) {
+        return emailByUid.containsKey(uid);
+    }
+
+    public int size() {
+        return emailByUid.size();
+    }
+
+    public void failNextCallWith(RuntimeException exception) {
+        failure.failNextCallWith(exception);
+    }
+}
