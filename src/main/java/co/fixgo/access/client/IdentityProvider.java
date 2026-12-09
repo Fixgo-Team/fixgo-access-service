@@ -14,6 +14,13 @@ public interface IdentityProvider {
      */
     String createUser(String email, String password);
 
+    /**
+     * Link the user follows to verify the email (RF1.1). It is a credential: never log it.
+     *
+     * @throws co.fixgo.access.exception.ExternalServiceException if the provider fails or times out
+     */
+    String verificationLink(String email);
+
     /** Compensation: removes the user. Deleting an unknown UID is not an error. */
     void deleteUser(String uid);
 }

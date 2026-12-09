@@ -28,6 +28,12 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
+    @ExceptionHandler(FieldValidationException.class)
+    ResponseEntity<ProblemDetail> handleFieldValidation(FieldValidationException ex, HttpServletRequest request) {
+        return validation(List.of(new ProblemDetails.FieldError(ex.getField(), ex.getMessage())),
+            request.getRequestURI());
+    }
+
     @ExceptionHandler(BusinessException.class)
     ResponseEntity<ProblemDetail> handleBusiness(BusinessException ex, HttpServletRequest request) {
         ErrorCode code = ex.getCode();
