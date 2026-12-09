@@ -39,6 +39,39 @@ class FakesTest {
     }
 
     @Test
+    void identityProviderVerifiesCredentialsAndKeepsTokensOutOfToString() {
+        FakeIdentityProvider idp = new FakeIdentityProvider();
+        String uid = idp.createUser("ana@example.com", "claveSegura1");
+
+        var session = idp.verify("Ana@Example.com", "claveSegura1").orElseThrow();
+        assertThat(session.uid()).isEqualTo(uid);
+        assertThat(session.toString()).doesNotContain(session.idToken()).doesNotContain(session.refreshToken());
+        assertThat(idp.verify("ana@example.com", "otraClave1")).isEmpty();
+        assertThat(idp.verify("nadie@example.com", "claveSegura1")).isEmpty();
+
+        idp.deleteUser(uid);
+        assertThat(idp.verify("ana@example.com", "claveSegura1")).isEmpty();
+    }
+
+    @Test
+    void aDisabledUserCannotSignInUntilEnabledAgain() {
+        FakeIdentityProvider idp = new FakeIdentityProvider();
+        String uid = idp.createUser("ana@example.com", "claveSegura1");
+
+        idp.disableUser(uid);
+        idp.disableUser(uid); // idempotent
+        assertThat(idp.verify("ana@example.com", "claveSegura1")).isEmpty();
+
+        idp.enableUser(uid);
+        idp.enableUser(uid);
+        assertThat(idp.verify("ana@example.com", "claveSegura1")).isPresent();
+
+        idp.disableUser("unknown");
+        idp.enableUser("unknown");
+        assertThat(idp.isDisabled("unknown")).isFalse();
+    }
+
+    @Test
     void profileGatewayCreatesRejectsDuplicatesAndDeletes() {
         FakeClientProfileGateway gateway = new FakeClientProfileGateway();
         gateway.createProfile(new NewClientProfile(7L, "Ana Perez", "3000000000"));

@@ -65,6 +65,14 @@ public class Account {
     @Column(name = "locked_until")
     private Instant lockedUntil;
 
+    /** The identity provider may have the user disabled by a lock and has to be re-enabled (RNF-18). */
+    @Column(name = "provider_enable_pending", nullable = false)
+    private boolean providerEnablePending;
+
+    /** When the provider confirmed the disable of the current lock; null while it still has to be done. */
+    @Column(name = "provider_disabled_at")
+    private Instant providerDisabledAt;
+
     @Column(name = "suspension_reason", length = 500)
     private String suspensionReason;
 
@@ -121,17 +129,44 @@ public class Account {
         return lockedUntil != null && lockedUntil.isAfter(now);
     }
 
-    /** Registers a failed login; locks the account once maxAttempts is reached (RF1.2). */
+    /** Locked, or the lock expired but the identity provider has not been re-enabled yet (RNF-18). */
+    public boolean isLoginBlocked(Instant now) {
+        return isLocked(now) || providerEnablePending;
+    }
+
+    /**
+     * Registers a failed login; locks the account once maxAttempts consecutive ones are reached (RF1.2). A failure
+     * during a lock neither counts nor extends it, and an expired lock starts the count again.
+     */
     public void registerFailedAttempt(int maxAttempts, Duration lockDuration, Instant now) {
+        if (isLocked(now)) {
+            return;
+        }
+        if (lockedUntil != null) {
+            resetFailedAttempts();
+        }
         failedAttempts++;
         if (failedAttempts >= maxAttempts) {
             lockedUntil = now.plus(lockDuration);
+            providerEnablePending = true;
+            providerDisabledAt = null;
         }
     }
 
     public void resetFailedAttempts() {
         failedAttempts = 0;
         lockedUntil = null;
+    }
+
+    public void confirmProviderDisabled(Instant now) {
+        if (providerEnablePending) {
+            providerDisabledAt = now;
+        }
+    }
+
+    public void confirmProviderEnabled() {
+        providerEnablePending = false;
+        providerDisabledAt = null;
     }
 
     public void activate() {

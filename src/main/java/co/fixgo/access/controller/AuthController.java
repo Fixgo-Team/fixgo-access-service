@@ -1,7 +1,10 @@
 package co.fixgo.access.controller;
 
+import co.fixgo.access.dto.LoginRequest;
+import co.fixgo.access.dto.LoginResponse;
 import co.fixgo.access.dto.RegisterRequest;
 import co.fixgo.access.dto.RegisterResponse;
+import co.fixgo.access.service.LoginService;
 import co.fixgo.access.service.RegistrationService;
 import co.fixgo.access.dto.ErrorResponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -13,6 +16,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -27,10 +31,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final RegistrationService registration;
+    private final LoginService logins;
     private final ClientIpResolver ipResolver;
 
-    public AuthController(RegistrationService registration, ClientIpResolver ipResolver) {
+    public AuthController(RegistrationService registration, LoginService logins, ClientIpResolver ipResolver) {
         this.registration = registration;
+        this.logins = logins;
         this.ipResolver = ipResolver;
     }
 
@@ -57,5 +63,27 @@ public class AuthController {
         content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ErrorResponse.class)))
     public RegisterResponse register(@Valid @RequestBody RegisterRequest request, HttpServletRequest http) {
         return registration.register(request, ipResolver.resolve(http));
+    }
+
+    @PostMapping("/login")
+    @SecurityRequirements // public: no bearer token
+    @Operation(summary = "Signs in with email and password (RF1.2)",
+        description = "Returns the tokens issued by the identity provider. At most 10 attempts per IP every 5 "
+            + "minutes (RNF-18); 5 consecutive wrong passwords lock the account for 15 minutes. The email must be "
+            + "verified (RF1.1): the first login after verifying it activates the account. rememberMe is stored "
+            + "with the attempt; session expiry is not applied by this endpoint.")
+    @ApiResponse(responseCode = "200", description = "Signed in")
+    @ApiResponse(responseCode = "400", description = "Invalid or malformed fields (see errors[])",
+        content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "401", description = "Wrong email or password, or account locked; the answer is the same",
+        content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "403", description = "Right password, but the email is not verified or the account is suspended or deactivated",
+        content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "429", description = "Too many attempts from this IP",
+        content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "503", description = "The identity provider failed; it does not count towards the lock",
+        content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ErrorResponse.class)))
+    public LoginResponse login(@Valid @RequestBody LoginRequest request, HttpServletRequest http) {
+        return logins.login(request, ipResolver.resolve(http), http.getHeader(HttpHeaders.USER_AGENT));
     }
 }

@@ -8,7 +8,7 @@ class ImmutableRecordsTest {
 
     @Test
     void loginAttemptKeepsValuesAndStampsCreationTime() {
-        LoginAttempt la = new LoginAttempt(1L, "a@x.co", "10.0.0.1", "agent", false);
+        LoginAttempt la = new LoginAttempt(1L, "a@x.co", "10.0.0.1", "agent", false, false);
         la.onCreate();
         assertThat(la.getIp()).isEqualTo("10.0.0.1");
         assertThat(la.isSuccess()).isFalse();

@@ -73,9 +73,9 @@ class RepositoriesTest {
     @Test
     void countsAttemptsByIpInsideTheWindow() {
         String ip = "10.9." + (int) (Math.random() * 250) + "." + (int) (Math.random() * 250);
-        attempts.saveAndFlush(new LoginAttempt(null, "a@x.co", ip, "ua", false));
-        attempts.saveAndFlush(new LoginAttempt(null, "b@x.co", ip, "ua", false));
-        attempts.saveAndFlush(new LoginAttempt(null, "c@x.co", "10.8.8.8", "ua", false));
+        attempts.saveAndFlush(new LoginAttempt(null, "a@x.co", ip, "ua", false, false));
+        attempts.saveAndFlush(new LoginAttempt(null, "b@x.co", ip, "ua", false, false));
+        attempts.saveAndFlush(new LoginAttempt(null, "c@x.co", "10.8.8.8", "ua", false, false));
 
         Instant fiveMinutesAgo = Instant.now().minus(5, ChronoUnit.MINUTES);
         assertThat(attempts.countByIpAndCreatedAtAfter(ip, fiveMinutesAgo)).isEqualTo(2);
