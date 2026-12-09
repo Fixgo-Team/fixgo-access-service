@@ -4,6 +4,19 @@
 # Every secret comes from the environment (the test generates them at run time): nothing is stored here.
 # client-service is built from the sibling repository; override its path with CLIENT_SERVICE_CONTEXT.
 services:
+  # Firebase Authentication emulator (own image, see docker/firebase-emulator). Started by name by
+  # FirebaseEmulatorIT; the other services do not depend on it yet.
+  firebase-emulator:
+    build: ./docker/firebase-emulator
+    image: fixgo-firebase-emulator:it
+    ports:
+      - "${IT_FIREBASE_EMULATOR_PORT:-19099}:9099"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9099/').then(() => process.exit(0), () => process.exit(1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
   access-mysql:
     image: mysql:8
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --log-bin-trust-function-creators=1

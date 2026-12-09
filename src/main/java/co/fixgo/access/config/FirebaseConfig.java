@@ -2,6 +2,7 @@ package co.fixgo.access.config;
 
 import co.fixgo.access.client.CredentialVerifier;
 import co.fixgo.access.client.firebase.FirebaseCredentialVerifier;
+import com.google.auth.oauth2.AccessToken;
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.firebase.FirebaseApp;
 import com.google.firebase.FirebaseOptions;
@@ -57,8 +58,15 @@ public class FirebaseConfig {
         return RestClient.builder().baseUrl(properties.identityToolkitBaseUrl()).requestFactory(factory).build();
     }
 
-    /** The service-account file when one is configured, otherwise Application Default Credentials. */
+    /**
+     * With the Authentication emulator (tests and local runs only: FIREBASE_AUTH_EMULATOR_HOST is never set in
+     * production) the emulator ignores credentials, so a placeholder token is used and no real account is needed.
+     * Otherwise: the service-account file when one is configured, else Application Default Credentials.
+     */
     static GoogleCredentials credentials(FirebaseProperties properties) {
+        if (properties.hasAuthEmulator()) {
+            return GoogleCredentials.create(new AccessToken("owner", null));
+        }
         try {
             if (!properties.hasCredentialsFile()) {
                 return GoogleCredentials.getApplicationDefault();
