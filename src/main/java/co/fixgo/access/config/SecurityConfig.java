@@ -7,6 +7,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.MediaType;
@@ -25,15 +26,20 @@ import tools.jackson.databind.json.JsonMapper;
 public class SecurityConfig {
 
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain securityFilterChain(HttpSecurity http,
+            @Value("${springdoc.api-docs.enabled:true}") boolean docsEnabled) throws Exception {
         JsonMapper mapper = JsonMapper.builder().build();
         http.csrf(AbstractHttpConfigurer::disable)
             .httpBasic(AbstractHttpConfigurer::disable)
             .formLogin(AbstractHttpConfigurer::disable)
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            .authorizeHttpRequests(a -> a
-                .requestMatchers("/actuator/health/**").permitAll()
-                .anyRequest().authenticated())
+            .authorizeHttpRequests(a -> {
+                a.requestMatchers("/actuator/health/**").permitAll();
+                if (docsEnabled) {
+                    a.requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll();
+                }
+                a.anyRequest().authenticated();
+            })
             .exceptionHandling(e -> e
                 .authenticationEntryPoint((req, res, ex) ->
                     write(mapper, req, res, ErrorCode.UNAUTHORIZED, "Authentication is required"))

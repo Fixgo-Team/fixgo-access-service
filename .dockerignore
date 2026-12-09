@@ -1,0 +1,11 @@
+target/
+.git/
+.env
+.env.*
+!.env.example
+.idea/
+.vscode/
+*.log
+CLAUDE.md
+Dockerfile
+docker-compose.yml
