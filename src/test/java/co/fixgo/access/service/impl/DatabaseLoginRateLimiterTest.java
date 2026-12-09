@@ -1,6 +1,7 @@
 package co.fixgo.access.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import co.fixgo.access.exception.TooManyAttemptsException;
@@ -18,6 +19,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -98,6 +100,28 @@ class DatabaseLoginRateLimiterTest {
     void itRefusesToRunInsideATransaction() {
         assertThatThrownBy(() -> new TransactionTemplate(transactions).executeWithoutResult(s -> limiter.acquire(ip())))
             .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void purgingDoesNotWaitForAnAttemptThatIsStillInTheWindow() {
+        String ip = ip();
+        Instant now = Instant.now();
+        hits.save(new LoginIpHit(ip, now.minus(Duration.ofMinutes(6))));
+        LoginIpHit live = hits.save(new LoginIpHit(ip, now));
+        ExecutorService other = Executors.newSingleThreadExecutor();
+        try {
+            // The live row stays locked, as while a refused attempt is being removed.
+            new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                hits.delete(live);
+                hits.flush();
+                Future<?> purge = other.submit(() -> hits.purge(ip, policy.windowStart(now)));
+                assertThatCode(() -> purge.get(5, TimeUnit.SECONDS)).doesNotThrowAnyException();
+            });
+        } finally {
+            other.shutdownNow();
+        }
+
+        assertThat(counted(ip)).isZero();
     }
 
     @Test
