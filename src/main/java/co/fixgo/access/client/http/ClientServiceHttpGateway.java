@@ -4,6 +4,7 @@ import co.fixgo.access.client.ClientProfileGateway;
 import co.fixgo.access.config.InternalKeyProperties;
 import co.fixgo.access.exception.ConflictException;
 import co.fixgo.access.exception.ExternalServiceException;
+import co.fixgo.access.exception.ExternalServiceOutcomeUnknownException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatusCode;
@@ -36,8 +37,9 @@ public class ClientServiceHttpGateway implements ClientProfileGateway {
                 .body(new CreateClientBody(profile.accountId(), profile.fullName(), profile.phone()))
                 .exchange((request, response) -> response.getStatusCode());
         } catch (RestClientException | IllegalStateException e) {
+            // No answer: the profile may still be created on the other side (RNF-12 timeouts).
             log.warn("client-service call failed: {}", e.getClass().getSimpleName());
-            throw new ExternalServiceException("client-service is unavailable");
+            throw new ExternalServiceOutcomeUnknownException("client-service is unavailable");
         }
         if (status.is2xxSuccessful()) {
             return;
@@ -50,7 +52,7 @@ public class ClientServiceHttpGateway implements ClientProfileGateway {
     }
 
     @Override
-    public void deleteProfile(long accountId) {
+    public DeleteResult deleteProfile(long accountId) {
         HttpStatusCode status;
         try {
             status = restClient.delete()
@@ -61,8 +63,11 @@ public class ClientServiceHttpGateway implements ClientProfileGateway {
             log.warn("client-service call failed: {}", e.getClass().getSimpleName());
             throw new ExternalServiceException("client-service is unavailable");
         }
-        if (status.is2xxSuccessful() || status.value() == 404) {
-            return; // already gone is fine
+        if (status.is2xxSuccessful()) {
+            return DeleteResult.DELETED;
+        }
+        if (status.value() == 404) {
+            return DeleteResult.NOT_FOUND;
         }
         log.warn("client-service rejected the profile deletion with status {}", status.value());
         throw new ExternalServiceException("client-service is unavailable");

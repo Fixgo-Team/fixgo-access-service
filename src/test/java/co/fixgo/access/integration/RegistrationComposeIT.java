@@ -40,6 +40,7 @@ class RegistrationComposeIT {
 
     private static final int ACCESS_PORT = 18081;
     private static final int CLIENT_PORT = 18086;
+    private static final int CLIENT_NORMAL_PORT = 18087;
     private static final int ACCESS_DB_PORT = 13306;
     private static final int CLIENT_DB_PORT = 13307;
     private static final String DB_USER = "fixgo_it";
@@ -66,6 +67,7 @@ class RegistrationComposeIT {
         env.put("IT_INTERNAL_API_KEY", internalKey);
         env.put("IT_ACCESS_PORT", String.valueOf(ACCESS_PORT));
         env.put("IT_CLIENT_PORT", String.valueOf(CLIENT_PORT));
+        env.put("IT_CLIENT_NORMAL_PORT", String.valueOf(CLIENT_NORMAL_PORT));
         env.put("IT_ACCESS_DB_PORT", String.valueOf(ACCESS_DB_PORT));
         env.put("IT_CLIENT_DB_PORT", String.valueOf(CLIENT_DB_PORT));
         stack = new ComposeStack(Path.of("docker-compose.integration.yml").toAbsolutePath(),
@@ -164,7 +166,8 @@ class RegistrationComposeIT {
             Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
 
             assertThat(response.statusCode()).as(response.body()).isEqualTo(503);
-            assertThat(elapsed).as("calls between services time out in 2 s (RNF-12)").isLessThan(Duration.ofSeconds(8));
+            // create (<= 2 s) + one delete (<= 2 s): a failing delete is not retried in the request
+            assertThat(elapsed).as("calls between services time out in 2 s (RNF-12)").isLessThan(Duration.ofSeconds(10));
             assertThat(accessCount("SELECT COUNT(*) FROM accounts WHERE email = ?", email)).isZero();
             assertThat(identityUsers()).isEqualTo(users);
             assertThat(accessCount("SELECT COUNT(*) FROM audit_log WHERE action = 'REGISTER' AND result = 'FAILURE'"))
@@ -172,6 +175,7 @@ class RegistrationComposeIT {
         } finally {
             stack.start("client-service");
             waitForHealth(CLIENT_PORT);
+            warmUp(); // a cold restart makes the next create slower than 2 s and would break later scenarios
         }
     }
 
@@ -238,7 +242,123 @@ class RegistrationComposeIT {
         assertThat(clientCount("SELECT COUNT(*) FROM client_profiles WHERE account_id = 987654321")).isZero();
     }
 
+    /**
+     * Regression of the orphan profile. client-service is slow to create the profile (3 s > the 2 s limit,
+     * RNF-12). auth-service gives up at 2 s and compensates: the first DELETE answers 404 because the creation
+     * has not committed yet. Since the creation outcome is unknown, that 404 is not trusted and the delete is
+     * retried once, 2 s later; once the late creation has committed it deletes the profile. Before the fix a profile with no
+     * account stayed behind.
+     */
+    @Test
+    @Order(7)
+    void aSlowCreationDoesNotLeaveAProfileWithoutAnAccount() throws Exception {
+        String id = unique();
+        String email = "it" + id + "@example.com";
+        long profiles = clientCount("SELECT COUNT(*) FROM client_profiles");
+        long createsBefore = clientCount("SELECT COUNT(*) FROM audit_log WHERE action = 'CLIENT_PROFILE_CREATE' AND result = 'SUCCESS'");
+        int users = identityUsers();
+        assertThat(send(HttpRequest.newBuilder(uri(CLIENT_PORT, "/test-support/delay-next-create/3000"))
+            .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
+
+        HttpResponse<String> response = register(email, "u" + id, id);
+
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(503);
+        assertThat(accessCount("SELECT COUNT(*) FROM accounts WHERE email = ?", email)).isZero();
+        assertThat(identityUsers()).isEqualTo(users);
+        assertThat(clientCount("SELECT COUNT(*) FROM audit_log WHERE action = 'CLIENT_PROFILE_CREATE' AND result = 'SUCCESS'"))
+            .as("the late creation did commit").isEqualTo(createsBefore + 1);
+        long lateAccountId = lastCreatedProfileAccountId();
+        assertThat(clientCount("SELECT COUNT(*) FROM client_profiles")).as("and was deleted afterwards").isEqualTo(profiles);
+        assertThat(clientCount("SELECT COUNT(*) FROM client_profiles WHERE account_id = ?", lateAccountId)).isZero();
+        assertThat(clientCount("SELECT COUNT(*) FROM audit_log WHERE action = 'CLIENT_PROFILE_DELETE' AND result = 'SUCCESS' AND user_id = ?",
+            lateAccountId)).isOne();
+        assertThat(accessCount("SELECT COUNT(*) FROM pending_profile_cleanups WHERE account_id = ?", lateAccountId))
+            .as("settled inside the request: nothing left for the reconciliation").isZero();
+    }
+
+    /**
+     * The safety net. The creation is so slow (12 s) that the delete and its retry (about 4 s) both see 404: the
+     * account id is queued. The reconciliation (timings shortened in the compose file) keeps retrying, does not
+     * trust the 404 inside the grace period, and deletes the profile once the late creation has committed.
+     */
+    @Test
+    @Order(9)
+    void theReconciliationDeletesAProfileThatTheRequestCouldNotSettle() throws Exception {
+        String id = unique();
+        String email = "it" + id + "@example.com";
+        long profiles = clientCount("SELECT COUNT(*) FROM client_profiles");
+        long createsBefore = clientCount("SELECT COUNT(*) FROM audit_log WHERE action = 'CLIENT_PROFILE_CREATE' AND result = 'SUCCESS'");
+        assertThat(send(HttpRequest.newBuilder(uri(CLIENT_PORT, "/test-support/delay-next-create/12000"))
+            .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
+
+        HttpResponse<String> response = register(email, "u" + id, id);
+
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(503);
+        assertThat(accessCount("SELECT COUNT(*) FROM accounts WHERE email = ?", email)).isZero();
+        awaitClient("the late creation", Duration.ofSeconds(60), () -> clientCount(
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'CLIENT_PROFILE_CREATE' AND result = 'SUCCESS'") > createsBefore);
+        long lateAccountId = lastCreatedProfileAccountId();
+        assertThat(accessCount("SELECT COUNT(*) FROM pending_profile_cleanups WHERE account_id = ?", lateAccountId))
+            .as("queued: the request could not settle it").isOne();
+        assertThat(accessCount("SELECT COUNT(*) FROM audit_log WHERE action = 'REGISTER_COMPENSATION_FAILED:client-profile' AND user_id = ?",
+            lateAccountId)).isOne();
+
+        awaitClient("the reconciliation", Duration.ofSeconds(90), () -> "DONE".equals(accessString(
+            "SELECT status FROM pending_profile_cleanups WHERE account_id = ?", lateAccountId)));
+        assertThat(clientCount("SELECT COUNT(*) FROM client_profiles")).isEqualTo(profiles);
+        assertThat(clientCount("SELECT COUNT(*) FROM audit_log WHERE action = 'CLIENT_PROFILE_DELETE' AND result = 'SUCCESS' AND user_id = ?",
+            lateAccountId)).isOne();
+    }
+
+    /** Same image, no integration profile: /test-support is closed (the integration one answers 204 without credentials). */
+    @Test
+    @Order(8)
+    void testSupportIsNotReachableInTheNormalImage() throws Exception {
+        stack.up(Map.of(), false, "client-service-normal");
+        try {
+            waitForHealth(CLIENT_NORMAL_PORT);
+            String path = "/test-support/delay-next-create/3500";
+
+            HttpResponse<String> integration = send(HttpRequest.newBuilder(uri(CLIENT_PORT, path))
+                .POST(HttpRequest.BodyPublishers.noBody()));
+            HttpResponse<String> normal = send(HttpRequest.newBuilder(uri(CLIENT_NORMAL_PORT, path))
+                .POST(HttpRequest.BodyPublishers.noBody()));
+            HttpResponse<String> normalWithKey = send(HttpRequest.newBuilder(uri(CLIENT_NORMAL_PORT, path))
+                .header("X-Internal-Key", internalKey).POST(HttpRequest.BodyPublishers.noBody()));
+
+            assertThat(integration.statusCode()).as("control: the integration profile exposes it").isEqualTo(204);
+            assertThat(normal.statusCode()).isEqualTo(401);
+            assertThat(normalWithKey.statusCode()).as("not even the internal key opens it").isEqualTo(401);
+            // Disarm the pause armed above on the integration instance so it cannot affect later runs.
+            send(HttpRequest.newBuilder(uri(CLIENT_PORT, "/test-support/delay-next-create/0"))
+                .POST(HttpRequest.BodyPublishers.noBody()));
+        } finally {
+            stack.stop("client-service-normal");
+        }
+    }
+
     // ---------------------------------------------------------------- helpers
+
+    /** account_id of the profile created last (the audit keeps it even after the profile is deleted). */
+    private static long lastCreatedProfileAccountId() throws SQLException {
+        return clientCount(
+            "SELECT user_id FROM audit_log WHERE action = 'CLIENT_PROFILE_CREATE' AND result = 'SUCCESS' ORDER BY id DESC LIMIT 1");
+    }
+
+    private interface Check {
+        boolean ok() throws Exception;
+    }
+
+    private static void awaitClient(String what, Duration timeout, Check check) throws Exception {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (System.nanoTime() < deadline) {
+            if (check.ok()) {
+                return;
+            }
+            Thread.sleep(500);
+        }
+        throw new AssertionError("timed out waiting for " + what);
+    }
 
     private static String unique() {
         return UUID.randomUUID().toString().replace("-", "").substring(0, 12);

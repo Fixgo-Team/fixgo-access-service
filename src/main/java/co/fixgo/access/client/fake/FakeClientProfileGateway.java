@@ -24,9 +24,9 @@ public class FakeClientProfileGateway implements ClientProfileGateway {
     }
 
     @Override
-    public void deleteProfile(long accountId) {
+    public DeleteResult deleteProfile(long accountId) {
         failure.throwIfArmed();
-        profiles.remove(accountId);
+        return profiles.remove(accountId) != null ? DeleteResult.DELETED : DeleteResult.NOT_FOUND;
     }
 
     public boolean contains(long accountId) {

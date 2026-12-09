@@ -58,3 +58,14 @@ fixgo:
   internal:
     # Shared key for /internal/** calls between services. Environment only, never in the repository.
     key: ${INTERNAL_API_KEY:}
+  profile-cleanup:
+    # Client profile left behind by a failed registration (team proposal, not SRS values).
+    # In-request retry of a delete that answered 404, only when the creation got no answer: wait before it.
+    retry-delays: ${PROFILE_CLEANUP_RETRY_DELAYS:2s}
+    # A 404 settles a reconciliation entry only this long after the failed registration (a late create may commit).
+    not-found-grace: ${PROFILE_CLEANUP_NOT_FOUND_GRACE:10m}
+    max-attempts: ${PROFILE_CLEANUP_MAX_ATTEMPTS:10}
+    base-backoff: ${PROFILE_CLEANUP_BASE_BACKOFF:1m}
+    max-backoff: ${PROFILE_CLEANUP_MAX_BACKOFF:1h}
+    interval: ${PROFILE_CLEANUP_INTERVAL:1m}
+    enabled: ${PROFILE_CLEANUP_ENABLED:true}
