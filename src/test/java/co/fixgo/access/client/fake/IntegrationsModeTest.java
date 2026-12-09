@@ -31,4 +31,36 @@ class IntegrationsModeTest {
             .hasSingleBean(ClientProfileGateway.class)
             .hasSingleBean(VerificationEmailSender.class));
     }
+
+    @Test
+    void eachIntegrationCanOverrideTheGlobalMode() {
+        // Real client-service neighbour, everything else fake.
+        runner.withPropertyValues("fixgo.integrations.mode=fake", "fixgo.integrations.client-service=real")
+            .run(ctx -> assertThat(ctx)
+                .hasSingleBean(IdentityProvider.class)
+                .doesNotHaveBean(ClientProfileGateway.class)
+                .hasSingleBean(VerificationEmailSender.class));
+        // Fake identity only.
+        runner.withPropertyValues("fixgo.integrations.identity=fake")
+            .run(ctx -> assertThat(ctx)
+                .hasSingleBean(IdentityProvider.class)
+                .doesNotHaveBean(ClientProfileGateway.class)
+                .doesNotHaveBean(VerificationEmailSender.class));
+    }
+
+    @Test
+    void aBlankOverrideFallsBackToTheGlobalMode() {
+        runner.withPropertyValues("fixgo.integrations.mode=fake", "fixgo.integrations.identity=",
+            "fixgo.integrations.notification=  ").run(ctx -> assertThat(ctx)
+            .hasSingleBean(IdentityProvider.class)
+            .hasSingleBean(VerificationEmailSender.class));
+    }
+
+    @Test
+    void theModeIsCaseInsensitiveAndAnUnknownValueActivatesNothing() {
+        runner.withPropertyValues("fixgo.integrations.mode=FAKE").run(ctx -> assertThat(ctx)
+            .hasSingleBean(IdentityProvider.class));
+        runner.withPropertyValues("fixgo.integrations.mode=banana").run(ctx -> assertThat(ctx)
+            .doesNotHaveBean(IdentityProvider.class));
+    }
 }

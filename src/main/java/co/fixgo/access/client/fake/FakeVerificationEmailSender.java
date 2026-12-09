@@ -3,15 +3,15 @@ package co.fixgo.access.client.fake;
 import co.fixgo.access.client.VerificationEmailSender;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import co.fixgo.access.config.ConditionalOnIntegration;
 import org.springframework.stereotype.Component;
 
 /**
  * Keeps the emails in memory instead of sending them. It does not log the link (it is a credential).
- * Active only with fixgo.integrations.mode=fake.
+ * Active only when the notification integration is in fake mode.
  */
 @Component
-@ConditionalOnProperty(prefix = "fixgo.integrations", name = "mode", havingValue = "fake")
+@ConditionalOnIntegration(port = "notification", mode = "fake")
 public class FakeVerificationEmailSender implements VerificationEmailSender {
 
     private final List<VerificationEmail> sent = new CopyOnWriteArrayList<>();

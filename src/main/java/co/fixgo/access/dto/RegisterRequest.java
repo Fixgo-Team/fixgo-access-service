@@ -14,6 +14,10 @@ import java.time.LocalDate;
 /**
  * Client registration (RF1.1, RL-01). {@code fullName} and {@code phone} are forwarded to
  * client-service and are not stored here. Adulthood (RN-10) is checked by the service.
+ *
+ * <p>The text fields are stripped (leading and trailing whitespace) when the record is built, that is,
+ * before Bean Validation runs, so " ana@x.com " is valid and " ab " is measured as 2 characters. The
+ * password is never stripped: spaces can be a legitimate part of it.
  */
 public record RegisterRequest(
     @Schema(example = "Ana Pérez") @NotBlank @Size(max = 150) String fullName,
@@ -30,6 +34,19 @@ public record RegisterRequest(
     @Schema(description = "Authorization to process personal data (RL-01); must be true") @AssertTrue(message = "the data processing policy must be accepted") boolean acceptDataPolicy,
     @Schema(example = "1.0") @NotBlank @Size(max = 20) String policyVersion
 ) {
+
+    public RegisterRequest {
+        fullName = strip(fullName);
+        phone = strip(phone);
+        email = strip(email);
+        username = strip(username);
+        documentNumber = strip(documentNumber);
+        policyVersion = strip(policyVersion);
+    }
+
+    private static String strip(String value) {
+        return value == null ? null : value.strip();
+    }
 
     @Override
     public String toString() {
