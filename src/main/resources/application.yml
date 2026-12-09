@@ -53,6 +53,13 @@ fixgo:
   external:
     connect-timeout: ${EXTERNAL_CONNECT_TIMEOUT:2s}
     read-timeout: ${EXTERNAL_READ_TIMEOUT:2s}
+  firebase:
+    # Firebase Authentication (real identity adapter). Environment only: never commit credentials.
+    project-id: ${FIREBASE_PROJECT_ID:}
+    # Path to the service-account JSON, kept outside the repository. Blank: Application Default Credentials.
+    credentials-file: ${FIREBASE_CREDENTIALS_FILE:}
+    # Where the email verification link sends the user back to (RF1.1). Blank: the project default.
+    verification-continue-url: ${FIREBASE_VERIFICATION_CONTINUE_URL:}
   client-service:
     base-url: ${CLIENT_SERVICE_URL:http://localhost:8086}
   internal:
