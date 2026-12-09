@@ -17,10 +17,13 @@ import org.springframework.stereotype.Component;
 @ConditionalOnIntegration(port = "identity", mode = "fake")
 public class FakeIdentityProvider implements IdentityProvider, CredentialVerifier, IdentityUserLock {
 
+    private static final Set<String> VALID_ROLES = Set.of("CLIENT", "PROVIDER", "ADMIN");
+
     private final Map<String, String> emailByUid = new ConcurrentHashMap<>();
     private final Map<String, String> passwordByUid = new ConcurrentHashMap<>();
     private final Set<String> verifiedUids = ConcurrentHashMap.newKeySet();
     private final Set<String> disabledUids = ConcurrentHashMap.newKeySet();
+    private final Map<String, String> roleByUid = new ConcurrentHashMap<>();
     private final AtomicLong sequence = new AtomicLong();
     private final FailureInjection failure = new FailureInjection();
 
@@ -48,8 +51,20 @@ public class FakeIdentityProvider implements IdentityProvider, CredentialVerifie
     }
 
     @Override
+    public void assignRole(String uid, String role) {
+        failure.throwIfArmed();
+        if (role == null || !VALID_ROLES.contains(role)) {
+            throw new IllegalArgumentException("Unknown role");
+        }
+        if (emailByUid.containsKey(uid)) {
+            roleByUid.put(uid, role);
+        }
+    }
+
+    @Override
     public void deleteUser(String uid) {
         failure.throwIfArmed();
+        roleByUid.remove(uid);
         emailByUid.remove(uid);
         passwordByUid.remove(uid);
         verifiedUids.remove(uid);
@@ -85,6 +100,15 @@ public class FakeIdentityProvider implements IdentityProvider, CredentialVerifie
     /** Stands for the user following the verification link (RF1.1). */
     public void markEmailVerified(String uid) {
         verifiedUids.add(uid);
+    }
+
+    /** The role put in the token of the user, or null if none was assigned. */
+    public String roleOf(String uid) {
+        return roleByUid.get(uid);
+    }
+
+    public java.util.Collection<String> assignedRoles() {
+        return java.util.List.copyOf(roleByUid.values());
     }
 
     public boolean isDisabled(String uid) {

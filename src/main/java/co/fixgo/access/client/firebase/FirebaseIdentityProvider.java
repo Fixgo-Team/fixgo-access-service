@@ -10,6 +10,8 @@ import com.google.firebase.auth.AuthErrorCode;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseAuthException;
 import com.google.firebase.auth.UserRecord;
+import java.util.Map;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -23,6 +25,10 @@ import org.springframework.stereotype.Component;
 public class FirebaseIdentityProvider implements IdentityProvider {
 
     private static final Logger log = LoggerFactory.getLogger(FirebaseIdentityProvider.class);
+
+    /** Name of the custom claim that carries the role (RNF-16). */
+    public static final String ROLE_CLAIM = "role";
+    private static final Set<String> ROLES = Set.of("CLIENT", "PROVIDER", "ADMIN");
 
     private final FirebaseAuth auth;
     private final FirebaseProperties properties;
@@ -45,6 +51,18 @@ public class FirebaseIdentityProvider implements IdentityProvider {
                 throw new ConflictException("Email already registered");
             }
             throw unavailable("createUser", e);
+        }
+    }
+
+    @Override
+    public void assignRole(String uid, String role) {
+        if (role == null || !ROLES.contains(role)) {
+            throw new IllegalArgumentException("Unknown role");
+        }
+        try {
+            auth.setCustomUserClaims(uid, Map.of(ROLE_CLAIM, role));
+        } catch (FirebaseAuthException e) {
+            throw unavailable("assignRole", e);
         }
     }
 

@@ -124,4 +124,28 @@ class FirebaseIdentityProviderTest {
 
         assertThatThrownBy(() -> provider.deleteUser("uid-1")).isInstanceOf(ExternalServiceException.class);
     }
+
+    @Test
+    void theRoleGoesInTheRoleClaimOfTheUser() throws Exception {
+        provider.assignRole("uid-1", "PROVIDER");
+
+        verify(auth).setCustomUserClaims("uid-1", java.util.Map.of("role", "PROVIDER"));
+    }
+
+    @Test
+    void onlyTheThreeRolesCanBeAssigned() throws Exception {
+        for (String role : new String[] {"client", "OWNER", "", null}) {
+            assertThatThrownBy(() -> provider.assignRole("uid-1", role)).isInstanceOf(IllegalArgumentException.class);
+        }
+        verify(auth, never()).setCustomUserClaims(anyString(), any());
+    }
+
+    @Test
+    void aFailureAssigningTheRoleIsAnUnavailableProvider() throws Exception {
+        org.mockito.Mockito.doThrow(failure(AuthErrorCode.USER_NOT_FOUND)).when(auth)
+            .setCustomUserClaims(anyString(), any());
+
+        assertThatThrownBy(() -> provider.assignRole("uid-1", "CLIENT")).isInstanceOf(ExternalServiceException.class)
+            .hasMessage("Identity provider is unavailable");
+    }
 }

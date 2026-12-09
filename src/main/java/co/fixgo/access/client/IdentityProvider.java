@@ -21,6 +21,15 @@ public interface IdentityProvider {
      */
     String verificationLink(String email);
 
+    /**
+     * Puts the role (CLIENT, PROVIDER or ADMIN) in the user's token as the {@code role} claim (RF1.3, RNF-16). The
+     * claim reaches the ID tokens issued from then on. Idempotent.
+     *
+     * @throws IllegalArgumentException if the role is not one of the three
+     * @throws co.fixgo.access.exception.ExternalServiceException if the provider fails or times out
+     */
+    void assignRole(String uid, String role);
+
     /** Compensation: removes the user. Deleting an unknown UID is not an error. */
     void deleteUser(String uid);
 }
