@@ -48,7 +48,8 @@ public class RegistrationPolicy {
         }
     }
 
-    boolean isAdult(LocalDate birthDate) {
+    /** RN-10. Public so that the initial administrator is held to the same rule as a registration. */
+    public boolean isAdult(LocalDate birthDate) {
         LocalDate today = LocalDate.now(clock.withZone(BIRTHDAY_ZONE));
         return !birthDate.isAfter(today) && Period.between(birthDate, today).getYears() >= MINIMUM_AGE_YEARS;
     }

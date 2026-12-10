@@ -64,6 +64,15 @@ fixgo:
     web-api-key: ${FIREBASE_WEB_API_KEY:}
     # host:port of the Authentication emulator (development and tests). The Admin SDK reads the same variable.
     auth-emulator-host: ${FIREBASE_AUTH_EMULATOR_HOST:}
+  # Initial administrator (RF1.3, V11): created at startup when all of these are set; all blank = not seeded.
+  # Environment only: the password is a credential. Change it after the first login and remove the variable.
+  admin-seed:
+    email: ${ADMIN_SEED_EMAIL:}
+    password: ${ADMIN_SEED_PASSWORD:}
+    username: ${ADMIN_SEED_USERNAME:}
+    document-type: ${ADMIN_SEED_DOCUMENT_TYPE:}
+    document-number: ${ADMIN_SEED_DOCUMENT_NUMBER:}
+    birth-date: ${ADMIN_SEED_BIRTH_DATE:}
   client-service:
     base-url: ${CLIENT_SERVICE_URL:http://localhost:8086}
   internal:

@@ -67,6 +67,15 @@ public class FirebaseIdentityProvider implements IdentityProvider {
     }
 
     @Override
+    public void markEmailVerified(String uid) {
+        try {
+            auth.updateUser(new UserRecord.UpdateRequest(uid).setEmailVerified(true));
+        } catch (FirebaseAuthException e) {
+            throw unavailable("markEmailVerified", e);
+        }
+    }
+
+    @Override
     public String verificationLink(String email) {
         try {
             if (properties.hasVerificationContinueUrl()) {

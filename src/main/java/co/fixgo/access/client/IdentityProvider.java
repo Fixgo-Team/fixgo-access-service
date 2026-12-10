@@ -30,6 +30,14 @@ public interface IdentityProvider {
      */
     void assignRole(String uid, String role);
 
+    /**
+     * Marks the user's email as verified without the user following the link. Only for accounts the platform itself
+     * creates (the initial administrator); a client verifies through the link (RF1.1). Idempotent.
+     *
+     * @throws co.fixgo.access.exception.ExternalServiceException if the provider fails or times out
+     */
+    void markEmailVerified(String uid);
+
     /** Compensation: removes the user. Deleting an unknown UID is not an error. */
     void deleteUser(String uid);
 }

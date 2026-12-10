@@ -97,9 +97,13 @@ public class FakeIdentityProvider implements IdentityProvider, CredentialVerifie
                 "fake-refresh-token-" + sequence.incrementAndGet(), 3600, verifiedUids.contains(user.getKey())));
     }
 
-    /** Stands for the user following the verification link (RF1.1). */
+    /** Stands for the user following the verification link (RF1.1), or the platform verifying its own account. */
+    @Override
     public void markEmailVerified(String uid) {
-        verifiedUids.add(uid);
+        failure.throwIfArmed();
+        if (emailByUid.containsKey(uid)) {
+            verifiedUids.add(uid);
+        }
     }
 
     /** The role put in the token of the user, or null if none was assigned. */
