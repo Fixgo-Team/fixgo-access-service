@@ -50,6 +50,7 @@ class LoginComposeIT {
     private static final String DB_USER = "fixgo_it";
     private static final String PASSWORD = "claveSegura1";
     private static final String WRONG_PASSWORD = "otraClave99";
+    private static final String ADMIN_EMAIL = "admin@example.com";
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
@@ -58,11 +59,13 @@ class LoginComposeIT {
     private static String dbPassword;
     private static String email;
     private static long accountId;
+    private static String adminPassword;
 
     @BeforeAll
     static void startStack() throws Exception {
         assumeTrue(ComposeStack.dockerAvailable(), "Docker is not available: integration test skipped");
         dbPassword = secret(18);
+        adminPassword = "Aa1" + secret(12);
         Map<String, String> env = new HashMap<>();
         env.put("IT_DB_ROOT_PASSWORD", secret(18));
         env.put("IT_DB_USERNAME", DB_USER);
@@ -78,6 +81,13 @@ class LoginComposeIT {
         env.put("IT_FIREBASE_AUTH_EMULATOR_HOST", "firebase-emulator:9099");
         // Short, so the test can watch the lock end without waiting for the 30 s of production.
         env.put("IT_ACCOUNT_LOCK_SYNC_INTERVAL", "5s");
+        // The initial administrator (RF1.3), seeded when auth-service starts.
+        env.put("IT_ADMIN_SEED_EMAIL", ADMIN_EMAIL);
+        env.put("IT_ADMIN_SEED_PASSWORD", adminPassword);
+        env.put("IT_ADMIN_SEED_USERNAME", "admin");
+        env.put("IT_ADMIN_SEED_DOCUMENT_TYPE", "CC");
+        env.put("IT_ADMIN_SEED_DOCUMENT_NUMBER", "1000000001");
+        env.put("IT_ADMIN_SEED_BIRTH_DATE", "1985-03-02");
         stack = new ComposeStack("fixgo-it-login", Path.of("docker-compose.integration.yml").toAbsolutePath(),
             Path.of("target", "integration-login-compose.log").toAbsolutePath(), env);
         stack.up(Map.of(), true, "firebase-emulator", "access-service");
@@ -204,6 +214,24 @@ class LoginComposeIT {
 
     @Test
     @Order(6)
+    void theInitialAdministratorCanLogInWithoutVerifyingAnythingAndWasSeededOnlyOnce() throws Exception {
+        clearIpHits();
+
+        HttpResponse<String> login = login(ADMIN_EMAIL, adminPassword);
+
+        assertThat(login.statusCode()).as(login.body()).isEqualTo(200);
+        JsonNode body = JSON.readTree(login.body());
+        assertThat(payloadOf(body.path("accessToken").asString())).contains("\"role\":\"ADMIN\"");
+        assertThat(accessString("SELECT status FROM accounts WHERE email = ?", ADMIN_EMAIL)).isEqualTo("ACTIVE");
+        assertThat(accessString("SELECT r.name FROM accounts a JOIN roles r ON r.id = a.role_id WHERE a.email = ?",
+            ADMIN_EMAIL)).isEqualTo("ADMIN");
+        // The service restarted in scenario 4 with the same variables: it did not seed a second time.
+        assertThat(accessCount("SELECT COUNT(*) FROM accounts WHERE email = ?", ADMIN_EMAIL)).isEqualTo(1);
+        assertThat(accessCount("SELECT COUNT(*) FROM audit_log WHERE action = 'ADMIN_SEEDED'")).isEqualTo(1);
+    }
+
+    @Test
+    @Order(7)
     void theEleventhAttemptFromTheSameIpInTheWindowIs429() throws Exception {
         clearIpHits();
         // An email that does not exist: it fills the IP counter without locking the account of the other scenarios.
@@ -222,7 +250,7 @@ class LoginComposeIT {
     }
 
     @Test
-    @Order(7)
+    @Order(8)
     void whenFirebaseIsDownTheAnswerIs503QuicklyAndItDoesNotCountTowardsTheLock() throws Exception {
         clearIpHits();
         stack.stop("firebase-emulator");

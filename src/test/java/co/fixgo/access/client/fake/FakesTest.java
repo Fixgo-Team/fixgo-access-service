@@ -112,6 +112,22 @@ class FakesTest {
     }
 
     @Test
+    void theEmailCanBeMarkedAsVerifiedByThePlatform() {
+        FakeIdentityProvider idp = new FakeIdentityProvider();
+        String uid = idp.createUser("admin@example.com", "claveSegura1");
+        assertThat(idp.verify("admin@example.com", "claveSegura1").orElseThrow().emailVerified()).isFalse();
+
+        idp.markEmailVerified(uid);
+        idp.markEmailVerified(uid); // idempotent
+        idp.markEmailVerified("unknown");
+
+        assertThat(idp.verify("admin@example.com", "claveSegura1").orElseThrow().emailVerified()).isTrue();
+        idp.failNextCallWith(new co.fixgo.access.exception.ExternalServiceException("down"));
+        assertThatThrownBy(() -> idp.markEmailVerified(uid))
+            .isInstanceOf(co.fixgo.access.exception.ExternalServiceException.class);
+    }
+
+    @Test
     void theRoleIsKeptPerUserAndForgottenWhenTheUserIsDeleted() {
         FakeIdentityProvider idp = new FakeIdentityProvider();
         String uid = idp.createUser("ana@example.com", "claveSegura1");

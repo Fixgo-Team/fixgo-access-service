@@ -148,4 +148,23 @@ class FirebaseIdentityProviderTest {
         assertThatThrownBy(() -> provider.assignRole("uid-1", "CLIENT")).isInstanceOf(ExternalServiceException.class)
             .hasMessage("Identity provider is unavailable");
     }
+
+    @Test
+    void theEmailIsMarkedAsVerifiedThroughAnUpdateOfTheUser() throws Exception {
+        provider.markEmailVerified("uid-1");
+
+        org.mockito.ArgumentCaptor<com.google.firebase.auth.UserRecord.UpdateRequest> request =
+            org.mockito.ArgumentCaptor.forClass(com.google.firebase.auth.UserRecord.UpdateRequest.class);
+        verify(auth).updateUser(request.capture());
+        // getProperties is not public: the request is read through its fields.\n        assertThat((String) org.springframework.test.util.ReflectionTestUtils.getField(request.getValue(), "uid"))\n            .isEqualTo("uid-1");\n        assertThat((java.util.Map<?, ?>) org.springframework.test.util.ReflectionTestUtils.getField(request.getValue(),\n            "properties")).containsEntry("emailVerified", true);
+    }
+
+    @Test
+    void aFailureMarkingTheEmailAsVerifiedIsAnUnavailableProvider() throws Exception {
+        org.mockito.Mockito.doThrow(failure(AuthErrorCode.USER_NOT_FOUND)).when(auth)
+            .updateUser(any(com.google.firebase.auth.UserRecord.UpdateRequest.class));
+
+        assertThatThrownBy(() -> provider.markEmailVerified("uid-1")).isInstanceOf(ExternalServiceException.class)
+            .hasMessage("Identity provider is unavailable");
+    }
 }

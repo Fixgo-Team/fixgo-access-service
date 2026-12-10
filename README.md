@@ -26,6 +26,15 @@ and notification-service in fake mode (`docker-compose.integration.yml`). It nee
 `IT_FIREBASE_EMULATOR_PORT`). It needs no Firebase account or credentials. The emulator does not reproduce OAuth,
 quotas or rate limiting, so those are only checked against a real project.
 
+## Initial administrator
+
+There is no public registration of administrators (RF1.3). The first one is created at startup from the
+`ADMIN_SEED_*` variables in `.env` (see `.env.example`): the user in Firebase with the email already verified and the
+`ADMIN` role in the token, and an `ACTIVE` account with an `ADMIN_SEEDED` audit record. All blank means nothing is
+seeded; a half configured or invalid value stops the startup; if the account already exists nothing happens, so the
+variables can stay or go. The password is a credential: it only lives in `.env`. Change it after the first login (a
+password change does not exist yet, RF1.8) and remove the variable. Consent to the data policy is dated at the seeding.
+
 `LoginComposeIT` runs the login end to end: auth-service and client-service for real, with the real Firebase adapters
 against the emulator (only notification-service is a fake). It covers the unverified email (403), activation and the
 `role` claim, the lock after 5 failures (also refused by Firebase when called directly), the lock surviving a restart,
