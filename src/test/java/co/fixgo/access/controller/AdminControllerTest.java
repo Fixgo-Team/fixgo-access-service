@@ -92,6 +92,12 @@ class AdminControllerTest {
         return accounts.save(account);
     }
 
+    /** Failed attempts of this test (its IP is unique), by action, and who is recorded as the one who tried. */
+    private List<Long> failures(String action) {
+        return jdbc.query("select user_id from audit_log where action = ? and result = 'FAILURE' and ip = ?",
+            (rs, i) -> rs.getObject("user_id") == null ? null : rs.getLong("user_id"), action, ip);
+    }
+
     private String roleNameOf(Account account) {
         return jdbc.queryForObject("select r.name from accounts a join roles r on r.id = a.role_id where a.id = ?",
             String.class, account.getId());
@@ -149,6 +155,10 @@ class AdminControllerTest {
             .andExpect(jsonPath("$.code").value("FORBIDDEN"));
         create(newAdmin("n6"), "Bearer " + provider).andExpect(status().isForbidden());
         assertThat(accounts.existsByEmail("n5-" + tag + "@example.com")).isFalse();
+        // The refused attempts are audited with who tried (the client and the provider accounts) and from where.
+        assertThat(failures("ADMIN_CREATE_DENIED")).containsExactlyInAnyOrder(
+            accounts.findByEmail("client-" + tag + "@example.com").orElseThrow().getId(),
+            accounts.findByEmail("provider-" + tag + "@example.com").orElseThrow().getId());
     }
 
     @Test
@@ -156,6 +166,9 @@ class AdminControllerTest {
         String noRole = tokenOf(account("norole", null, true).getEmail());
 
         create(newAdmin("n7"), "Bearer " + noRole).andExpect(status().isForbidden());
+
+        assertThat(failures("ADMIN_CREATE_DENIED")).containsExactly(
+            accounts.findByEmail("norole-" + tag + "@example.com").orElseThrow().getId());
     }
 
     @Test
@@ -166,6 +179,8 @@ class AdminControllerTest {
         accounts.save(active);
 
         create(newAdmin("n8"), "Bearer " + suspended).andExpect(status().isForbidden());
+
+        assertThat(failures("ADMIN_CREATE_DENIED")).containsExactly(active.getId());
     }
 
     @Test
@@ -176,6 +191,9 @@ class AdminControllerTest {
         identity.assignRole(uid, "ADMIN");
 
         create(newAdmin("n9"), "Bearer " + tokenOf(email)).andExpect(status().isForbidden());
+
+        // A caller without an account here is audited too, with no account id.
+        assertThat(failures("ADMIN_CREATE_DENIED")).containsExactly((Long) null);
     }
 
     // ------------------------------------------------------------ creating an administrator
@@ -213,6 +231,12 @@ class AdminControllerTest {
         create(body("v1-" + tag + "@example.com", "adm" + tag, "1" + tag, "1990-01-01", "onlyletters"),
             "Bearer " + actorToken).andExpect(status().isBadRequest());
         create("{}", "Bearer " + actorToken).andExpect(status().isBadRequest());
+        // A username that only fails after normalization reaches the service and is audited as invalid.
+        create(body("v2-" + tag + "@example.com", "ad min", "1" + tag, "1990-01-01", PASSWORD),
+            "Bearer " + actorToken).andExpect(status().isBadRequest());
+        emails.add("v2-" + tag + "@example.com");
+
+        assertThat(failures("ADMIN_CREATE_INVALID")).containsExactly(actor.getId());
     }
 
     @Test
@@ -225,6 +249,7 @@ class AdminControllerTest {
 
         assertThat(accounts.existsByEmail(email)).isFalse();
         assertThat(identity.verify(email, PASSWORD)).isEmpty();
+        assertThat(failures("ADMIN_CREATE_NOT_ADULT")).containsExactly(actor.getId());
     }
 
     @Test
@@ -242,16 +267,29 @@ class AdminControllerTest {
             "Bearer " + actorToken).andExpect(status().isConflict())
             .andExpect(jsonPath("$.detail").value("Document already registered"));
         emails.add("dup3-" + tag + "@example.com");
+
+        assertThat(failures("ADMIN_CREATE_CONFLICT")).containsExactly(actor.getId(), actor.getId(), actor.getId());
     }
 
     @Test
-    void ifTheIdentityProviderFailsTheAnswerIs503AndNothingIsCreated() throws Exception {
+    void ifTheIdentityProviderFailsWhileCheckingTheTokenTheAnswerIs503AndNothingIsCreated() throws Exception {
         String json = newAdmin("down1");
         identity.failNextCallWith(new co.fixgo.access.exception.ExternalServiceException("down"));
 
         create(json, "Bearer " + actorToken).andExpect(status().isServiceUnavailable());
 
         assertThat(accounts.existsByEmail("down1-" + tag + "@example.com")).isFalse();
+    }
+
+    @Test
+    void aSuccessfulCreationLeavesNoFailureRecordAndTheAuditNeverHoldsTheRequestData() throws Exception {
+        create(newAdmin("clean1"), "Bearer " + actorToken).andExpect(status().isCreated());
+        create(newAdmin("clean1"), "Bearer " + actorToken).andExpect(status().isConflict());
+
+        assertThat(failures("ADMIN_CREATE_CONFLICT")).hasSize(1);
+        assertThat(jdbc.queryForObject("select count(*) from audit_log where ip = ? and action like 'ADMIN_CREATE%' "
+            + "and (action like ? or module like ? or result like ?)", Long.class, ip, "%" + tag + "%",
+            "%" + PASSWORD + "%", "%" + PASSWORD + "%")).isZero();
     }
 
     // ------------------------------------------------------------ no public registration of administrators

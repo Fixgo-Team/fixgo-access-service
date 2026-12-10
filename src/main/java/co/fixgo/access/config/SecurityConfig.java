@@ -3,9 +3,12 @@ package co.fixgo.access.config;
 import co.fixgo.access.client.TokenVerifier;
 import co.fixgo.access.exception.ErrorCode;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.authorization.AuthorizationEventPublisher;
+import org.springframework.security.authorization.SpringAuthorizationEventPublisher;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -23,6 +26,12 @@ import tools.jackson.databind.json.JsonMapper;
 @Configuration
 @EnableMethodSecurity
 public class SecurityConfig {
+
+    /** Publishes an event when a method is refused, so that a refused attempt on an administrator operation is audited. */
+    @Bean
+    AuthorizationEventPublisher authorizationEventPublisher(ApplicationEventPublisher publisher) {
+        return new SpringAuthorizationEventPublisher(publisher);
+    }
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, TokenVerifier tokenVerifier,

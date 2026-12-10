@@ -246,6 +246,9 @@ class LoginComposeIT {
         assertThat(post("/admin/administrators", json, "not-a-token").statusCode()).as("forged").isEqualTo(401);
         assertThat(post("/admin/administrators", json, clientToken).statusCode()).as("a client").isEqualTo(403);
         assertThat(accessCount("SELECT COUNT(*) FROM accounts WHERE email = ?", newAdminEmail)).isZero();
+        // The refused attempt of the client is audited with its account.
+        assertThat(accessCount("SELECT COUNT(*) FROM audit_log WHERE action = 'ADMIN_CREATE_DENIED' "
+            + "AND result = 'FAILURE' AND user_id = ?", accountId)).isEqualTo(1);
 
         HttpResponse<String> created = post("/admin/administrators", json, adminToken);
         assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
