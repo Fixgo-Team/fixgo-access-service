@@ -42,6 +42,11 @@ public record FirebaseProperties(String projectId, String credentialsFile, Strin
         return "http://" + authEmulatorHost + "/identitytoolkit.googleapis.com";
     }
 
+    /** True when the Authentication emulator is configured (same variable the Admin SDK reads from the environment). */
+    public boolean hasAuthEmulator() {
+        return authEmulatorHost != null && !authEmulatorHost.isBlank();
+    }
+
     public boolean hasCredentialsFile() {
         return credentialsFile != null && !credentialsFile.isBlank();
     }

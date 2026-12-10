@@ -112,4 +112,17 @@ class FirebaseConfigTest {
         assertThatThrownBy(() -> FirebaseConfig.credentials(garbled)).isInstanceOf(UncheckedIOException.class)
             .hasMessageNotContaining("not json");
     }
+
+    @Test
+    void withTheEmulatorNoCredentialsFileOrAccountIsNeeded() {
+        FirebaseProperties emulator = new FirebaseProperties("demo-fixgo", null, null, "any-key", "localhost:9099");
+
+        assertThat(emulator.hasAuthEmulator()).isTrue();
+        assertThat(FirebaseConfig.credentials(emulator)).isNotNull();
+        // A configured file is ignored when the emulator is on: the emulator never validates credentials.
+        FirebaseProperties withFile = new FirebaseProperties("demo-fixgo", "/absent.json", null, "k", "localhost:9099");
+        assertThat(FirebaseConfig.credentials(withFile)).isNotNull();
+        assertThat(new FirebaseProperties("p", null, null, null, " ").hasAuthEmulator()).isFalse();
+        assertThat(new FirebaseProperties("p", null, null, null, null).hasAuthEmulator()).isFalse();
+    }
 }

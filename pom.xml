@@ -238,6 +238,12 @@
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-failsafe-plugin</artifactId>
+                        <configuration>
+                            <!-- Read by the Firebase Admin SDK from the process environment (FirebaseEmulatorIT). -->
+                            <environmentVariables>
+                                <FIREBASE_AUTH_EMULATOR_HOST>localhost:19099</FIREBASE_AUTH_EMULATOR_HOST>
+                            </environmentVariables>
+                        </configuration>
                         <executions>
                             <execution>
                                 <goals>

@@ -11,13 +11,20 @@ import java.util.concurrent.TimeUnit;
 /** Drives the integration stack through the local {@code docker compose}. Output goes to a log file. */
 final class ComposeStack {
 
-    private static final String PROJECT = "fixgo-it";
+    private static final String DEFAULT_PROJECT = "fixgo-it";
 
+    private final String project;
     private final Path composeFile;
     private final Path log;
     private final Map<String, String> env;
 
     ComposeStack(Path composeFile, Path log, Map<String, String> env) {
+        this(DEFAULT_PROJECT, composeFile, log, env);
+    }
+
+    /** A distinct project name keeps two integration tests from touching each other's containers. */
+    ComposeStack(String project, Path composeFile, Path log, Map<String, String> env) {
+        this.project = project;
         this.composeFile = composeFile;
         this.log = log;
         this.env = Map.copyOf(env);
@@ -56,7 +63,8 @@ final class ComposeStack {
     }
 
     void down() {
-        run(Duration.ofMinutes(3), Map.of(), "down", "-v", "--remove-orphans");
+        // "--profile *": a service under a profile (the Firebase emulator) is not removed by down otherwise.
+        run(Duration.ofMinutes(3), Map.of(), "--profile", "*", "down", "-v", "--remove-orphans");
     }
 
     private void run(Duration timeout, Map<String, String> extraEnv, String... args) {
@@ -64,7 +72,7 @@ final class ComposeStack {
     }
 
     private void run(Duration timeout, Map<String, String> extraEnv, Path output, String... args) {
-        String[] base = {"docker", "compose", "-p", PROJECT, "-f", composeFile.toString()};
+        String[] base = {"docker", "compose", "-p", project, "-f", composeFile.toString()};
         ProcessBuilder pb = new ProcessBuilder(concat(base, args));
         Map<String, String> merged = new HashMap<>(env);
         merged.putAll(extraEnv);

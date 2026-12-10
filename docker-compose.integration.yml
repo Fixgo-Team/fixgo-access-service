@@ -4,6 +4,21 @@
 # Every secret comes from the environment (the test generates them at run time): nothing is stored here.
 # client-service is built from the sibling repository; override its path with CLIENT_SERVICE_CONTEXT.
 services:
+  # Firebase Authentication emulator (own image, see docker/firebase-emulator). Started by name by
+  # FirebaseEmulatorIT and LoginComposeIT; access-service depends on it only when it is started.
+  firebase-emulator:
+    # Only started when named (or with --profile firebase), so RegistrationComposeIT does not pay for it.
+    profiles: ["firebase"]
+    build: ./docker/firebase-emulator
+    image: fixgo-firebase-emulator:it
+    ports:
+      - "${IT_FIREBASE_EMULATOR_PORT:-19099}:9099"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9099/').then(() => process.exit(0), () => process.exit(1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
   access-mysql:
     image: mysql:8
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --log-bin-trust-function-creators=1
@@ -86,6 +101,9 @@ services:
         condition: service_healthy
       client-service:
         condition: service_started
+      firebase-emulator:
+        condition: service_healthy
+        required: false
     environment:
       SERVER_PORT: 8081
       SPRING_PROFILES_ACTIVE: integration
@@ -95,6 +113,12 @@ services:
       SWAGGER_ENABLED: "false"
       INTEGRATIONS_MODE: fake
       INTEGRATIONS_CLIENT_SERVICE: real
+      # fake by default; LoginComposeIT sets real and points the Firebase SDK at the emulator (no real account).
+      INTEGRATIONS_IDENTITY: ${IT_IDENTITY_MODE:-fake}
+      FIREBASE_PROJECT_ID: demo-fixgo-it
+      FIREBASE_WEB_API_KEY: emulator-ignores-this-key
+      FIREBASE_AUTH_EMULATOR_HOST: ${IT_FIREBASE_AUTH_EMULATOR_HOST:-}
+      ACCOUNT_LOCK_SYNC_INTERVAL: ${IT_ACCOUNT_LOCK_SYNC_INTERVAL:-30s}
       CLIENT_SERVICE_URL: http://client-service:8086
       # Short reconciliation timings so the test can watch it settle (production defaults are minutes).
       PROFILE_CLEANUP_INTERVAL: 5s

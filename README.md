@@ -21,5 +21,16 @@ and notification-service in fake mode (`docker-compose.integration.yml`). It nee
 ./mvnw verify -Pintegration
 ```
 
-Logs of both services are saved in `target/integration-*.log`; add `-Dfixgo.it.keep=true` to leave the stack up.
+`FirebaseEmulatorIT` runs the real Firebase adapters against the Firebase Authentication emulator (own image in
+`docker/firebase-emulator`, `firebase-tools` pinned in its `Dockerfile`; only the emulator starts, on port 19099 or
+`IT_FIREBASE_EMULATOR_PORT`). It needs no Firebase account or credentials. The emulator does not reproduce OAuth,
+quotas or rate limiting, so those are only checked against a real project.
+
+`LoginComposeIT` runs the login end to end: auth-service and client-service for real, with the real Firebase adapters
+against the emulator (only notification-service is a fake). It covers the unverified email (403), activation and the
+`role` claim, the lock after 5 failures (also refused by Firebase when called directly), the lock surviving a restart,
+the end of the lock, the per-IP limit (429) and Firebase being down (503). The lock end is simulated by moving
+`locked_until` in the database; `docker compose` starts the emulator only when it is named (profile `firebase`).
+
+Logs of the services are saved in `target/integration-*.log`; add `-Dfixgo.it.keep=true` to leave the stack up.
 It is not part of the default build.
