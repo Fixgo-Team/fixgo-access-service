@@ -224,7 +224,7 @@ public class RegistrationServiceImpl implements RegistrationService {
     }
 
     /** Two registrations can race past the pre-check; the UNIQUE constraints decide, and we name the field. */
-    private static String conflictMessage(DataIntegrityViolationException e) {
+    static String conflictMessage(DataIntegrityViolationException e) {
         String detail = String.valueOf(e.getMostSpecificCause().getMessage());
         if (detail.contains("uq_accounts_email")) {
             return "Email already registered";

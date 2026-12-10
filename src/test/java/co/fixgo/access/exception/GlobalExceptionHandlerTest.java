@@ -48,8 +48,19 @@ class GlobalExceptionHandlerTest {
     @Autowired
     MockMvc mvc;
 
+    /** The security configuration needs the port that checks the token; no request here carries one. */
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    co.fixgo.access.client.TokenVerifier tokenVerifier;
+
     @Test
-    @WithMockUser
+    @WithMockUser(roles = "USER")
+    void anAuthenticatedUserWithoutOneOfTheThreeRolesIsRefused() throws Exception {
+        mvc.perform(get("/t/notfound")).andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+    }
+
+    @Test
+    @WithMockUser(roles = "CLIENT")
     void businessExceptionsKeepTheirStatusAndCode() throws Exception {
         mvc.perform(get("/t/notfound")).andExpect(status().isNotFound())
             .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
@@ -66,7 +77,7 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    @WithMockUser
+    @WithMockUser(roles = "CLIENT")
     void invalidBodyListsTheFailingFields() throws Exception {
         mvc.perform(post("/t/body").contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"\"}"))
             .andExpect(status().isBadRequest())
@@ -75,7 +86,7 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    @WithMockUser
+    @WithMockUser(roles = "CLIENT")
     void unreadableJsonAndWrongTypesAreBadRequests() throws Exception {
         mvc.perform(post("/t/body").contentType(MediaType.APPLICATION_JSON).content("{not json"))
             .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("BAD_REQUEST"));
@@ -84,7 +95,7 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    @WithMockUser
+    @WithMockUser(roles = "CLIENT")
     void accessDeniedIs403WithoutLeakingTheReason() throws Exception {
         mvc.perform(get("/t/denied")).andExpect(status().isForbidden())
             .andExpect(jsonPath("$.code").value("FORBIDDEN"))
@@ -92,7 +103,7 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    @WithMockUser
+    @WithMockUser(roles = "CLIENT")
     void unexpectedErrorsAre500WithoutLeakingDetails() throws Exception {
         mvc.perform(get("/t/boom")).andExpect(status().isInternalServerError())
             .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"))
@@ -100,14 +111,14 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    @WithMockUser
+    @WithMockUser(roles = "CLIENT")
     void unsupportedMethodKeepsItsStatusInOurFormat() throws Exception {
         mvc.perform(post("/t/notfound")).andExpect(status().isMethodNotAllowed())
             .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
     }
 
     @Test
-    @WithMockUser
+    @WithMockUser(roles = "CLIENT")
     void businessRuleViolationIs422() throws Exception {
         mvc.perform(get("/t/rule")).andExpect(status().isUnprocessableEntity())
             .andExpect(jsonPath("$.code").value("BUSINESS_RULE_VIOLATION"))
@@ -115,7 +126,7 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    @WithMockUser
+    @WithMockUser(roles = "CLIENT")
     void tarjetaDeIdentidadAndOtherUnknownDocumentTypesAreRejectedWithAClearMessage() throws Exception {
         mvc.perform(post("/t/doc").contentType(MediaType.APPLICATION_JSON).content("{\"documentType\":\"TI\"}"))
             .andExpect(status().isBadRequest())
@@ -127,7 +138,7 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    @WithMockUser
+    @WithMockUser(roles = "CLIENT")
     void otherUnreadableBodiesKeepTheGenericBadRequest() throws Exception {
         mvc.perform(post("/t/doc").contentType(MediaType.APPLICATION_JSON).content("{not json"))
             .andExpect(status().isBadRequest())

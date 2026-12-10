@@ -232,6 +232,39 @@ class LoginComposeIT {
 
     @Test
     @Order(7)
+    void accessByRoleIsEnforcedWithRealTokensAndAnAdministratorCanCreateAnother() throws Exception {
+        clearIpHits();
+        String adminToken = tokenOf(ADMIN_EMAIL, adminPassword);
+        String clientToken = tokenOf(email, PASSWORD);
+        String id = unique();
+        String newAdminEmail = "admin2" + id + "@example.com";
+        String json = """
+            {"email":"%s","username":"a%s","password":"%s","documentType":"CC","documentNumber":"2%s",
+             "birthDate":"1980-06-15"}""".formatted(newAdminEmail, id, PASSWORD, id);
+
+        assertThat(post("/admin/administrators", json, null).statusCode()).as("no token").isEqualTo(401);
+        assertThat(post("/admin/administrators", json, "not-a-token").statusCode()).as("forged").isEqualTo(401);
+        assertThat(post("/admin/administrators", json, clientToken).statusCode()).as("a client").isEqualTo(403);
+        assertThat(accessCount("SELECT COUNT(*) FROM accounts WHERE email = ?", newAdminEmail)).isZero();
+        // The refused attempt of the client is audited with its account.
+        assertThat(accessCount("SELECT COUNT(*) FROM audit_log WHERE action = 'ADMIN_CREATE_DENIED' "
+            + "AND result = 'FAILURE' AND user_id = ?", accountId)).isEqualTo(1);
+
+        HttpResponse<String> created = post("/admin/administrators", json, adminToken);
+        assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
+        assertThat(created.body()).doesNotContain(PASSWORD).doesNotContain("password");
+        assertThat(accessString("SELECT status FROM accounts WHERE email = ?", newAdminEmail)).isEqualTo("ACTIVE");
+        assertThat(accessCount("SELECT COUNT(*) FROM audit_log WHERE action = 'ADMIN_CREATED'")).isEqualTo(1);
+
+        // The new administrator signs in without verifying anything, with the ADMIN role in its token.
+        HttpResponse<String> login = login(newAdminEmail, PASSWORD);
+        assertThat(login.statusCode()).as(login.body()).isEqualTo(200);
+        assertThat(payloadOf(JSON.readTree(login.body()).path("accessToken").asString()))
+            .contains("\"role\":\"ADMIN\"");
+    }
+
+    @Test
+    @Order(8)
     void theEleventhAttemptFromTheSameIpInTheWindowIs429() throws Exception {
         clearIpHits();
         // An email that does not exist: it fills the IP counter without locking the account of the other scenarios.
@@ -250,7 +283,7 @@ class LoginComposeIT {
     }
 
     @Test
-    @Order(8)
+    @Order(9)
     void whenFirebaseIsDownTheAnswerIs503QuicklyAndItDoesNotCountTowardsTheLock() throws Exception {
         clearIpHits();
         stack.stop("firebase-emulator");
@@ -287,6 +320,21 @@ class LoginComposeIT {
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString("{\"oobCode\":\"" + oobCode + "\"}")));
         assertThat(applied.statusCode()).as(applied.body()).isEqualTo(200);
+    }
+
+    private static String tokenOf(String address, String password) throws Exception {
+        HttpResponse<String> login = login(address, password);
+        assertThat(login.statusCode()).as(login.body()).isEqualTo(200);
+        return JSON.readTree(login.body()).path("accessToken").asString();
+    }
+
+    private static HttpResponse<String> post(String path, String json, String bearer) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(uri(ACCESS_PORT, path))
+            .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(json));
+        if (bearer != null) {
+            request.header("Authorization", "Bearer " + bearer);
+        }
+        return send(request);
     }
 
     /** The request a client would send straight to Firebase, without going through auth-service. */

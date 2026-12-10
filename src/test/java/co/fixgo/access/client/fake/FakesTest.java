@@ -112,6 +112,26 @@ class FakesTest {
     }
 
     @Test
+    void aTokenIssuedAtLoginIsVerifiedWithTheUidAndTheCurrentRole() {
+        FakeIdentityProvider idp = new FakeIdentityProvider();
+        String uid = idp.createUser("ana@example.com", "claveSegura1");
+        String token = idp.verify("ana@example.com", "claveSegura1").orElseThrow().idToken();
+
+        assertThat(idp.verify(token)).contains(new co.fixgo.access.client.TokenVerifier.VerifiedToken(uid, null));
+        idp.assignRole(uid, "ADMIN");
+        assertThat(idp.verify(token).orElseThrow().role()).isEqualTo("ADMIN");
+
+        assertThat(idp.verify("fake-id-token-999")).isEmpty();
+        assertThat(idp.verify((String) null)).isEmpty();
+        idp.failNextCallWith(new co.fixgo.access.exception.ExternalServiceException("down"));
+        assertThatThrownBy(() -> idp.verify(token))
+            .isInstanceOf(co.fixgo.access.exception.ExternalServiceException.class);
+
+        idp.deleteUser(uid);
+        assertThat(idp.verify(token)).isEmpty();
+    }
+
+    @Test
     void theEmailCanBeMarkedAsVerifiedByThePlatform() {
         FakeIdentityProvider idp = new FakeIdentityProvider();
         String uid = idp.createUser("admin@example.com", "claveSegura1");

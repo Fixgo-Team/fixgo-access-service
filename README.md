@@ -35,6 +35,17 @@ seeded; a half configured or invalid value stops the startup; if the account alr
 variables can stay or go. The password is a credential: it only lives in `.env`. Change it after the first login (a
 password change does not exist yet, RF1.8) and remove the variable. Consent to the data policy is dated at the seeding.
 
+## Access by role
+
+Private endpoints need `Authorization: Bearer <token>` (the Firebase ID token returned by the login). The service checks
+the signature and the expiry, and reads the role from the `role` claim (CLIENT, PROVIDER or ADMIN); each operation says
+which role may call it with `@PreAuthorize`. No token, or an invalid or expired one, is 401; a valid token with another
+role, or without a role, is 403. A token that was revoked (RF1.4) and the state of the account (RNF-15) are not checked
+yet, except for `/admin/**`, which also needs an `ACTIVE` administrator account in this database.
+
+`POST /admin/administrators` (ADMIN only) creates another administrator: the creating administrator chooses the initial
+password and hands it over by a safe channel; it is never returned. There is no public registration of administrators.
+
 `LoginComposeIT` runs the login end to end: auth-service and client-service for real, with the real Firebase adapters
 against the emulator (only notification-service is a fake). It covers the unverified email (403), activation and the
 `role` claim, the lock after 5 failures (also refused by Firebase when called directly), the lock surviving a restart,

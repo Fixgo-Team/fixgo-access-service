@@ -2,6 +2,8 @@ package co.fixgo.access.config;
 
 import co.fixgo.access.dto.AccountResponse;
 import co.fixgo.access.dto.AccountSummaryResponse;
+import co.fixgo.access.dto.AdministratorResponse;
+import co.fixgo.access.dto.CreateAdministratorRequest;
 import co.fixgo.access.dto.ErrorResponse;
 import co.fixgo.access.dto.LoginRequest;
 import co.fixgo.access.dto.LoginResponse;
@@ -44,7 +46,8 @@ public class OpenApiConfig {
     OpenApiCustomizer dtoSchemaCustomizer() {
         return openApi -> List.of(
                 RegisterRequest.class, LoginRequest.class, LoginResponse.class, AccountResponse.class,
-                AccountSummaryResponse.class, UpdatePreferencesRequest.class, ErrorResponse.class)
+                AccountSummaryResponse.class, UpdatePreferencesRequest.class, ErrorResponse.class,
+                CreateAdministratorRequest.class, AdministratorResponse.class)
             .forEach(type -> ModelConverters.getInstance().readAll(type)
                 .forEach((name, schema) -> openApi.getComponents().addSchemas(name, schema)));
     }
