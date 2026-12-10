@@ -63,7 +63,8 @@ final class ComposeStack {
     }
 
     void down() {
-        run(Duration.ofMinutes(3), Map.of(), "down", "-v", "--remove-orphans");
+        // "--profile *": a service under a profile (the Firebase emulator) is not removed by down otherwise.
+        run(Duration.ofMinutes(3), Map.of(), "--profile", "*", "down", "-v", "--remove-orphans");
     }
 
     private void run(Duration timeout, Map<String, String> extraEnv, String... args) {
