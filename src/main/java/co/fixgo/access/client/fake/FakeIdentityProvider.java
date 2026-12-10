@@ -3,6 +3,7 @@ package co.fixgo.access.client.fake;
 import co.fixgo.access.client.CredentialVerifier;
 import co.fixgo.access.client.IdentityProvider;
 import co.fixgo.access.client.IdentityUserLock;
+import co.fixgo.access.client.TokenVerifier;
 import co.fixgo.access.exception.ConflictException;
 import java.util.Map;
 import java.util.Optional;
@@ -15,7 +16,7 @@ import org.springframework.stereotype.Component;
 /** In-memory identity provider for development and tests. Active only when the identity integration is in fake mode. */
 @Component
 @ConditionalOnIntegration(port = "identity", mode = "fake")
-public class FakeIdentityProvider implements IdentityProvider, CredentialVerifier, IdentityUserLock {
+public class FakeIdentityProvider implements IdentityProvider, CredentialVerifier, IdentityUserLock, TokenVerifier {
 
     private static final Set<String> VALID_ROLES = Set.of("CLIENT", "PROVIDER", "ADMIN");
 
@@ -24,6 +25,8 @@ public class FakeIdentityProvider implements IdentityProvider, CredentialVerifie
     private final Set<String> verifiedUids = ConcurrentHashMap.newKeySet();
     private final Set<String> disabledUids = ConcurrentHashMap.newKeySet();
     private final Map<String, String> roleByUid = new ConcurrentHashMap<>();
+    /** Access tokens issued by {@link #verify(String, String)}: token to uid. */
+    private final Map<String, String> uidByToken = new ConcurrentHashMap<>();
     private final AtomicLong sequence = new AtomicLong();
     private final FailureInjection failure = new FailureInjection();
 
@@ -67,6 +70,7 @@ public class FakeIdentityProvider implements IdentityProvider, CredentialVerifie
         roleByUid.remove(uid);
         emailByUid.remove(uid);
         passwordByUid.remove(uid);
+        uidByToken.values().removeIf(uid::equals);
         verifiedUids.remove(uid);
         disabledUids.remove(uid);
     }
@@ -93,8 +97,23 @@ public class FakeIdentityProvider implements IdentityProvider, CredentialVerifie
             .filter(user -> user.getValue().equals(normalized) && password.equals(passwordByUid.get(user.getKey())))
             .filter(user -> !disabledUids.contains(user.getKey()))
             .findFirst()
-            .map(user -> new IdentitySession(user.getKey(), "fake-id-token-" + sequence.incrementAndGet(),
-                "fake-refresh-token-" + sequence.incrementAndGet(), 3600, verifiedUids.contains(user.getKey())));
+            .map(user -> {
+                String idToken = "fake-id-token-" + sequence.incrementAndGet();
+                uidByToken.put(idToken, user.getKey());
+                return new IdentitySession(user.getKey(), idToken, "fake-refresh-token-" + sequence.incrementAndGet(),
+                    3600, verifiedUids.contains(user.getKey()));
+            });
+    }
+
+    /** A token issued by {@code verify} for a user that still exists; its role is the one assigned at that moment. */
+    @Override
+    public Optional<VerifiedToken> verify(String token) {
+        failure.throwIfArmed();
+        String uid = token == null ? null : uidByToken.get(token);
+        if (uid == null || !emailByUid.containsKey(uid)) {
+            return Optional.empty();
+        }
+        return Optional.of(new VerifiedToken(uid, roleByUid.get(uid)));
     }
 
     /** Stands for the user following the verification link (RF1.1), or the platform verifying its own account. */

@@ -5,15 +5,9 @@ import co.fixgo.access.client.IdentityProvider;
 import co.fixgo.access.config.AdminSeedProperties;
 import co.fixgo.access.exception.ConflictException;
 import co.fixgo.access.exception.ExternalServiceException;
-import co.fixgo.access.model.Account;
-import co.fixgo.access.model.AuditLog;
 import co.fixgo.access.model.DocumentType;
-import co.fixgo.access.model.Role;
 import co.fixgo.access.policy.RegistrationPolicy;
 import co.fixgo.access.repository.AccountRepository;
-import co.fixgo.access.repository.AuditLogRepository;
-import co.fixgo.access.repository.RoleRepository;
-import java.time.Clock;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.Locale;
@@ -24,8 +18,6 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Creates the initial administrator at startup (RF1.3, decision V11) from {@link AdminSeedProperties}: the user in
@@ -45,7 +37,7 @@ public class AdminSeeder implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(AdminSeeder.class);
 
-    static final String ADMIN_ROLE = "ADMIN";
+    static final String ADMIN_ROLE = AdministratorProvisioner.ADMIN_ROLE;
     static final String AUDIT_ACTION = "ADMIN_SEEDED";
     static final int CREATE_ATTEMPTS = 3;
     static final int PASSWORD_MIN = 8;
@@ -59,25 +51,19 @@ public class AdminSeeder implements ApplicationRunner {
     private final AdminSeedProperties properties;
     private final RegistrationPolicy policy;
     private final AccountRepository accounts;
-    private final RoleRepository roles;
-    private final AuditLogRepository audit;
     private final IdentityProvider identityProvider;
     private final CredentialVerifier credentials;
-    private final Clock clock;
-    private final TransactionTemplate transaction;
+    private final AdministratorProvisioner provisioner;
 
     public AdminSeeder(AdminSeedProperties properties, RegistrationPolicy policy, AccountRepository accounts,
-                       RoleRepository roles, AuditLogRepository audit, IdentityProvider identityProvider,
-                       CredentialVerifier credentials, Clock clock, PlatformTransactionManager transactionManager) {
+                       IdentityProvider identityProvider, CredentialVerifier credentials,
+                       AdministratorProvisioner provisioner) {
         this.properties = properties;
         this.policy = policy;
         this.accounts = accounts;
-        this.roles = roles;
-        this.audit = audit;
         this.identityProvider = identityProvider;
         this.credentials = credentials;
-        this.clock = clock;
-        this.transaction = new TransactionTemplate(transactionManager);
+        this.provisioner = provisioner;
     }
 
     @Override
@@ -112,13 +98,12 @@ public class AdminSeeder implements ApplicationRunner {
             return Outcome.FAILED;
         }
         try {
-            identityProvider.markEmailVerified(uid);
-            identityProvider.assignRole(uid, ADMIN_ROLE);
-            save(seed, uid);
+            // The provisioner deletes the identity user itself if a step fails.
+            provisioner.complete(uid, new AdministratorProvisioner.NewAdministrator(seed.email(), seed.username(),
+                seed.documentType(), seed.documentNumber(), seed.birthDate()), AUDIT_ACTION, null, null);
             log.info("Initial administrator created");
             return Outcome.CREATED;
         } catch (RuntimeException e) {
-            undo(uid);
             // Another instance may have saved the same account a moment earlier: then there is nothing to do.
             if (e instanceof DataIntegrityViolationException && accounts.existsByEmail(seed.email())) {
                 log.info("Initial administrator: created by another instance");
@@ -165,37 +150,6 @@ public class AdminSeeder implements ApplicationRunner {
         log.error("Initial administrator: the identity provider already has this email with another password and "
             + "there is no account. Delete that user in the identity provider and restart");
         return null;
-    }
-
-    private void save(Seed seed, String uid) {
-        transaction.executeWithoutResult(status -> {
-            Role role = roles.findByName(ADMIN_ROLE)
-                .orElseThrow(() -> new IllegalStateException("Role ADMIN is not seeded"));
-            Account account = Account.builder()
-                .firebaseUid(uid)
-                .email(seed.email())
-                .username(seed.username())
-                .documentType(seed.documentType())
-                .documentNumber(seed.documentNumber())
-                .birthDate(seed.birthDate())
-                .role(role)
-                // The administrator does not fill in the registration form: consent is dated at the seeding.
-                .dataConsentAt(clock.instant())
-                .dataPolicyVersion(policy.currentPolicyVersion())
-                .build();
-            account.activate();
-            Account saved = accounts.saveAndFlush(account);
-            audit.save(new AuditLog(saved.getId(), AUDIT_ACTION, RegistrationServiceImpl.AUDIT_MODULE, "SUCCESS", null));
-        });
-    }
-
-    private void undo(String uid) {
-        try {
-            identityProvider.deleteUser(uid);
-        } catch (RuntimeException e) {
-            log.error("Initial administrator: the identity user could not be deleted after a failure, delete it by "
-                + "hand: {}", e.getClass().getSimpleName());
-        }
     }
 
     /** Normalizes and checks the seed with the same rules as a registration; the messages never quote a value. */

@@ -67,8 +67,14 @@ class AdminSeederTest {
     }
 
     private AdminSeeder seeder(AdminSeedProperties properties) {
-        return new AdminSeeder(properties, new RegistrationPolicy(CLOCK, "1.0"), accounts, roles, audit, identity, identity,
-            CLOCK, transactionManager);
+        return seeder(properties, identity, identity);
+    }
+
+    private AdminSeeder seeder(AdminSeedProperties properties, co.fixgo.access.client.IdentityProvider provider,
+                               co.fixgo.access.client.CredentialVerifier verifier) {
+        RegistrationPolicy policy = new RegistrationPolicy(CLOCK, "1.0");
+        return new AdminSeeder(properties, policy, accounts, provider, verifier,
+            new AdministratorProvisioner(roles, accounts, audit, provider, policy, CLOCK, transactionManager));
     }
 
     private static AdminSeedProperties valid() {
@@ -176,8 +182,7 @@ class AdminSeederTest {
     void whenTheIdentityProviderNeverAnswersNothingIsCreatedAndTheStartupGoesOn() {
         co.fixgo.access.client.IdentityProvider down = org.mockito.Mockito.mock(co.fixgo.access.client.IdentityProvider.class);
         when(down.createUser(any(), any())).thenThrow(new ExternalServiceException("down"));
-        AdminSeeder seeder = new AdminSeeder(valid(), new RegistrationPolicy(CLOCK, "1.0"), accounts, roles, audit, down,
-            identity, CLOCK, transactionManager);
+        AdminSeeder seeder = seeder(valid(), down, identity);
 
         assertThat(seeder.seed()).isEqualTo(AdminSeeder.Outcome.FAILED);
         verify(down, org.mockito.Mockito.times(AdminSeeder.CREATE_ATTEMPTS)).createUser(any(), any());
@@ -219,8 +224,7 @@ class AdminSeederTest {
         identity.createUser("admin@example.com", PASSWORD);
         co.fixgo.access.client.CredentialVerifier broken = org.mockito.Mockito.mock(co.fixgo.access.client.CredentialVerifier.class);
         when(broken.verify(any(), any())).thenThrow(new ExternalServiceException("down"));
-        AdminSeeder seeder = new AdminSeeder(valid(), new RegistrationPolicy(CLOCK, "1.0"), accounts, roles, audit, identity,
-            broken, CLOCK, transactionManager);
+        AdminSeeder seeder = seeder(valid(), identity, broken);
 
         assertThat(seeder.seed()).isEqualTo(AdminSeeder.Outcome.FAILED);
         verify(accounts, never()).saveAndFlush(any());

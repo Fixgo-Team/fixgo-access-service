@@ -30,7 +30,7 @@ class FirebaseConfigTest {
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
         .withUserConfiguration(Props.class, FirebaseConfig.class, FirebaseIdentityProvider.class,
-            FirebaseUserLock.class);
+            FirebaseUserLock.class, co.fixgo.access.client.firebase.FirebaseTokenVerifier.class);
 
     /** A service-account file with a throwaway key generated here: nothing real, nothing committed. */
     private static Path serviceAccountFile(Path dir) throws Exception {
@@ -58,6 +58,8 @@ class FirebaseConfigTest {
                 assertThat(ctx.getBean(IdentityProvider.class)).isInstanceOf(FirebaseIdentityProvider.class);
                 assertThat(ctx.getBean(CredentialVerifier.class)).isInstanceOf(FirebaseCredentialVerifier.class);
                 assertThat(ctx.getBean(IdentityUserLock.class)).isInstanceOf(FirebaseUserLock.class);
+                assertThat(ctx.getBean(co.fixgo.access.client.TokenVerifier.class))
+                    .isInstanceOf(co.fixgo.access.client.firebase.FirebaseTokenVerifier.class);
                 FirebaseApp app = ctx.getBean(FirebaseApp.class);
                 assertThat(app.getName()).isEqualTo(FirebaseConfig.APP_NAME);
                 assertThat(app.getOptions().getProjectId()).isEqualTo("demo-fixgo");
@@ -98,6 +100,7 @@ class FirebaseConfigTest {
             assertThat(ctx).doesNotHaveBean(IdentityProvider.class);
             assertThat(ctx).doesNotHaveBean(CredentialVerifier.class);
             assertThat(ctx).doesNotHaveBean(IdentityUserLock.class);
+            assertThat(ctx).doesNotHaveBean(co.fixgo.access.client.TokenVerifier.class);
         });
     }
 
